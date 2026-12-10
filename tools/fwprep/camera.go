@@ -169,6 +169,9 @@ func defaultCameraEncoding(root string) error {
 		return nil
 	}
 	prefs["CAMUserPreferenceCaptureEncodingBehavior"] = 1
+	// CameraUI otherwise migrates Most Compatible back to High Efficiency
+	// on first launch, requesting a file type the software encoder lacks.
+	prefs["CAMUserPreferenceDidPerformSpatialOverCaptureHighEfficiencyUpgrade"] = true
 	out, err := plist.Marshal(prefs, plist.BinaryFormat)
 	if err != nil {
 		return err

@@ -68,9 +68,12 @@ func TestCameraInstallAndUpgrade(t *testing.T) {
 		t.Fatal("second boot changed service IDs or duplicated services")
 	}
 	pref := filepath.Join(root, "private/var/mobile/Library/Preferences/com.apple.camera.plist")
-	var defaults struct{ CAMUserPreferenceCaptureEncodingBehavior int }
-	if _, err := plist.Unmarshal(read(pref), &defaults); err != nil || defaults.CAMUserPreferenceCaptureEncodingBehavior != 1 {
-		t.Fatalf("initial photo encoding = %d, error %v", defaults.CAMUserPreferenceCaptureEncodingBehavior, err)
+	var defaults struct {
+		CAMUserPreferenceCaptureEncodingBehavior                           int
+		CAMUserPreferenceDidPerformSpatialOverCaptureHighEfficiencyUpgrade bool
+	}
+	if _, err := plist.Unmarshal(read(pref), &defaults); err != nil || defaults.CAMUserPreferenceCaptureEncodingBehavior != 1 || !defaults.CAMUserPreferenceDidPerformSpatialOverCaptureHighEfficiencyUpgrade {
+		t.Fatalf("first-launch encoding preferences = %+v, error %v", defaults, err)
 	}
 	if err := writePlist(pref, map[string]any{"CAMUserPreferenceCaptureEncodingBehavior": 2, "other": true}); err != nil {
 		t.Fatal(err)
