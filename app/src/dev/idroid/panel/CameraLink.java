@@ -8,7 +8,8 @@ import android.content.pm.PackageManager;
 import android.graphics.ImageFormat;
 import android.hardware.camera2.*;
 import android.hardware.camera2.params.StreamConfigurationMap;
-import android.util.AtomicFile;
+import android.content.Context;
+import android.view.WindowManager;
 import android.util.Size;
 import android.util.SizeF;
 import android.media.Image;
@@ -24,13 +25,11 @@ import android.view.Surface;
 import java.io.Closeable;
 import java.io.File;
 import java.io.IOException;
-import java.io.FileOutputStream;
 import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.List;
-import java.nio.charset.StandardCharsets;
 import org.json.JSONObject;
 import org.json.JSONException;
 
@@ -67,7 +66,6 @@ final class CameraLink implements Closeable {
         handler = new Handler(thread.getLooper());
         socketThread.start();
         sender = new Handler(socketThread.getLooper());
-        handler.post(this::publishCapabilities);
         new Thread(this::serve, "camera-link").start();
     }
 
@@ -101,10 +99,8 @@ final class CameraLink implements Closeable {
     void permissionResult(boolean allowed) {
         LocalSocket peer = current;
         if (peer == null) return;
-        if (allowed) handler.post(() -> {
-            publishCapabilities();
-            open(peer);
-        }); else disconnect(peer);
+        if (allowed) handler.post(() -> open(peer));
+        else disconnect(peer);
     }
 
     private void open(LocalSocket peer) {
@@ -116,7 +112,7 @@ final class CameraLink implements Closeable {
                 CameraCharacteristics info = manager.getCameraCharacteristics(id);
                 if (!Integer.valueOf(facing).equals(info.get(CameraCharacteristics.LENS_FACING))) continue;
                 Size[] sizes = yuvSizes(info);
-                if (sizes == null || stillSize(info, sizes) == null) continue;
+                if (sizes == null || stillSize(activity, info, sizes) == null) continue;
                 Integer mount = info.get(CameraCharacteristics.SENSOR_ORIENTATION);
                 int degrees = mount == null ? 0 : (mount + 270) % 360;
                 Integer rotation = scalerRotation(info, degrees);
@@ -146,22 +142,22 @@ final class CameraLink implements Closeable {
         return map == null ? null : map.getOutputSizes(ImageFormat.YUV_420_888);
     }
 
-    private Size previewSize(Size[] sizes) {
+    private static Size previewSize(Context context, Size[] sizes) {
         android.graphics.Point screen = new android.graphics.Point();
-        activity.getWindowManager().getDefaultDisplay().getRealSize(screen);
+        context.getSystemService(WindowManager.class).getDefaultDisplay().getRealSize(screen);
         // Camera2 PREVIEW is bounded by the display and 1080p when paired with maximum YUV.
         return selectSize(sizes, Math.min(1920, Math.max(screen.x, screen.y)),
                           Math.min(1080, Math.min(screen.x, screen.y)));
     }
 
-    private Size stillSize(CameraCharacteristics info, Size[] sizes) {
+    private static Size stillSize(Context context, CameraCharacteristics info, Size[] sizes) {
         int[] caps = info.get(CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES);
         if (caps != null) {
             for (int cap : caps)
                 if (cap == CameraCharacteristics.REQUEST_AVAILABLE_CAPABILITIES_BURST_CAPTURE)
                     return selectSize(sizes, 4096, 3072);
         }
-        return previewSize(sizes);
+        return previewSize(context, sizes);
     }
 
     // Prefer pixels that survive the guest sensor's 4:3 crop within the stream's budget.
@@ -183,47 +179,35 @@ final class CameraLink implements Closeable {
         return best;
     }
 
-    private void publishCapabilities() {
-        try {
-            CameraManager manager = activity.getSystemService(CameraManager.class);
-            JSONObject lenses = new JSONObject();
-            for (String id : manager.getCameraIdList()) {
-                CameraCharacteristics info = manager.getCameraCharacteristics(id);
-                Integer facing = info.get(CameraCharacteristics.LENS_FACING);
-                if (facing == null || (facing != CameraCharacteristics.LENS_FACING_FRONT &&
-                                      facing != CameraCharacteristics.LENS_FACING_BACK)) continue;
-                String name = facing == CameraCharacteristics.LENS_FACING_FRONT ? "Front Camera" : "Back Camera";
-                if (lenses.has(name)) continue;
-                Size[] sizes = yuvSizes(info);
-                if (sizes == null) continue;
-                Size still = stillSize(info, sizes);
-                if (still == null) continue;
-                JSONObject lens = new JSONObject();
-                lens.put("width", still.getWidth()).put("height", still.getHeight());
-                float[] focal = info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
-                float[] apertures = info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES);
-                SizeF physical = info.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
-                Size pixels = info.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE);
-                if (physical != null && pixels != null)
-                    lens.put("PixelSize", 1000.0 * physical.getWidth() / pixels.getWidth());
-                if (focal != null && focal.length > 0) lens.put("FocalLength", focal[0]);
-                if (apertures != null && apertures.length > 0) lens.put("LensFNumber", apertures[0]);
-                Float focus = info.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
-                if (focus != null) lens.put("hasAutoFocus", focus > 0);
-                lenses.put(name, lens);
-            }
-            AtomicFile file = new AtomicFile(new File(activity.getFilesDir(), "camera-capabilities.json"));
-            FileOutputStream output = file.startWrite();
-            try {
-                output.write(lenses.toString().getBytes(StandardCharsets.UTF_8));
-                file.finishWrite(output);
-            } catch (IOException e) {
-                file.failWrite(output);
-                throw e;
-            }
-        } catch (CameraAccessException | IOException | JSONException | SecurityException e) {
-            Log.w("iDroidCamera", "Cannot export Camera2 capabilities", e);
+    static JSONObject capabilities(Context context) throws CameraAccessException, JSONException {
+        CameraManager manager = context.getSystemService(CameraManager.class);
+        JSONObject lenses = new JSONObject();
+        for (String id : manager.getCameraIdList()) {
+            CameraCharacteristics info = manager.getCameraCharacteristics(id);
+            Integer facing = info.get(CameraCharacteristics.LENS_FACING);
+            if (facing == null || (facing != CameraCharacteristics.LENS_FACING_FRONT &&
+                                  facing != CameraCharacteristics.LENS_FACING_BACK)) continue;
+            String name = facing == CameraCharacteristics.LENS_FACING_FRONT ? "Front Camera" : "Back Camera";
+            if (lenses.has(name)) continue;
+            Size[] sizes = yuvSizes(info);
+            if (sizes == null) continue;
+            Size still = stillSize(context, info, sizes);
+            if (still == null) continue;
+            JSONObject lens = new JSONObject();
+            lens.put("width", still.getWidth()).put("height", still.getHeight());
+            float[] focal = info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS);
+            float[] apertures = info.get(CameraCharacteristics.LENS_INFO_AVAILABLE_APERTURES);
+            SizeF physical = info.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE);
+            Size pixels = info.get(CameraCharacteristics.SENSOR_INFO_PIXEL_ARRAY_SIZE);
+            if (physical != null && pixels != null)
+                lens.put("PixelSize", 1000.0 * physical.getWidth() / pixels.getWidth());
+            if (focal != null && focal.length > 0) lens.put("FocalLength", focal[0]);
+            if (apertures != null && apertures.length > 0) lens.put("LensFNumber", apertures[0]);
+            Float focus = info.get(CameraCharacteristics.LENS_INFO_MINIMUM_FOCUS_DISTANCE);
+            if (focus != null) lens.put("hasAutoFocus", focus > 0);
+            lenses.put(name, lens);
         }
+        return lenses;
     }
 
     private static Integer scalerRotation(CameraCharacteristics info, int degrees) {
@@ -247,8 +231,8 @@ final class CameraLink implements Closeable {
     private void startPreview(LocalSocket peer, Size[] sizes, CameraCharacteristics info) {
         try {
             OutputStream out = peer.getOutputStream();
-            Size still = stillSize(info, sizes);
-            Size preview = previewSize(sizes);
+            Size still = stillSize(activity, info, sizes);
+            Size preview = previewSize(activity, sizes);
             if (preview == null) preview = still;
             previewShot = false;
             reader = makeReader(peer, out, preview, 0);

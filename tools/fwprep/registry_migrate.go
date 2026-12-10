@@ -118,22 +118,11 @@ func maxRegistryID(v value) uint64 {
 // battery service under AppleARMPE while preserving every other registry entry.
 func migrateBatteryRegistry(dir string) error {
 	path := filepath.Join(dir, registryFile)
-	b, err := os.ReadFile(path)
+	v, err := readRegistry(path)
 	if err != nil {
 		return err
 	}
-	if len(b) < 4 || le.Uint32(b) != 0xd3 {
-		return fmt.Errorf("invalid registry signature")
-	}
-	r := registryReader{data: b[4:]}
-	v, err := r.value(0)
-	if err != nil {
-		return err
-	}
-	_, children, ok := registryNodes(v)
-	if !ok || len(r.data) != 0 {
-		return fmt.Errorf("invalid registry root")
-	}
+	_, children, _ := registryNodes(v)
 	for _, child := range children {
 		platform, services, ok := registryNodes(child)
 		class, _ := platform.get("class")
@@ -158,4 +147,24 @@ func migrateBatteryRegistry(dir string) error {
 		return writeRegistryAndStamp(dir, v)
 	}
 	return fmt.Errorf("registry has no AppleARMPE node")
+}
+
+func readRegistry(path string) (value, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if len(b) < 4 || le.Uint32(b) != 0xd3 {
+		return nil, fmt.Errorf("invalid registry signature")
+	}
+	r := registryReader{data: b[4:]}
+	v, err := r.value(0)
+	if err != nil {
+		return nil, err
+	}
+	_, _, ok := registryNodes(v)
+	if !ok || len(r.data) != 0 {
+		return nil, fmt.Errorf("invalid registry root")
+	}
+	return v, nil
 }

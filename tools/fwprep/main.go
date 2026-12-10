@@ -40,6 +40,8 @@ func main() {
 		err = extractCmd(os.Args[2:])
 	case "cache":
 		err = cacheCmd(os.Args[2:])
+	case "camera":
+		err = cameraCmd(os.Args[2:])
 	case "registry":
 		err = registryCmd(os.Args[2:])
 	case "data":
@@ -64,6 +66,7 @@ func usage() {
        fwprep extract IMAGE DEST [PATH]
        fwprep decrypt IMAGE.aea OUT
        fwprep cache [-from SRC | -patch-only] [-ldar] [-nopauth] DIR
+       fwprep camera ROOT PROVIDER CAPABILITIES.json
        fwprep registry DEVICETREE OUT.bin
        fwprep registry -root DIR [DEVICETREE]
        fwprep data -root DIR -ikernel PATH [-lockscreen]

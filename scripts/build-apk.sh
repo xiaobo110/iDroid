@@ -95,6 +95,13 @@ if [ -f "$O/lib/arm64-v8a/libvulkan_freedreno.so" ]; then
   cat build/gpu/driver/LICENSES.txt >> "$O/assets/NOTICES.txt"
   (cd "$O" && zip -q base.apk assets/NOTICES.txt)
 fi
+if [ -f build/camera/ISP.mediacapture ]; then
+  mkdir -p "$O/assets/camera"
+  cp build/camera/ISP.mediacapture "$O/assets/camera/"
+  (cd "$O" && zip -q base.apk assets/camera/ISP.mediacapture)
+else
+  echo "build-apk.sh: no build/camera/ISP.mediacapture: guest camera unavailable"
+fi
 # The speaker's driver (scripts/build-audio.sh), which the app puts into the root at every boot
 # (app/src/.../GuestFiles.java).
 if [ -f build/guest-audio/iDroidAudio.driver/iDroidAudio ]; then

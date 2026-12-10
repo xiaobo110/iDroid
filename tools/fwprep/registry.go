@@ -304,6 +304,31 @@ func volumeUUID(bsd string) string {
 	return fmt.Sprintf("D27A%08X-0000-4000-8000-000000000001", h.Sum32()%0xFFFFFFFF)
 }
 
+func cameraServices(id *ids) []*regNode {
+	return []*regNode{
+		service("iDroidPreviewScaler", "AppleM2ScalerCSCDriver", base, vDict{
+			{"IOSurfaceAcceleratorCapabilitiesDict", vDict{
+				{"IOSurfaceAcceleratorFilterHorizontalTapsCount", vNum(2)},
+				{"IOSurfaceAcceleratorFilterVerticalTapsCount", vNum(2)},
+				{"IOSurfaceAcceleratorFilterHorizontalPhasesCount", vNum(256)},
+				{"IOSurfaceAcceleratorFilterVerticalPhasesCount", vNum(256)},
+				{"IOSurfaceAcceleratorFilterCoefficientsPrePointBits", vNum(2)},
+				{"IOSurfaceAcceleratorFilterCoefficientsPostPointBits", vNum(8)},
+				{"IOSurfaceAcceleratorCapabilitiesSymmetricScaling", vBool(false)},
+				{"IOSurfaceAcceleratorCapabilitiesMaxHUpscale", vNum(4)},
+				{"IOSurfaceAcceleratorCapabilitiesMaxVUpscale", vNum(4)},
+				{"IOSurfaceAcceleratorCapabilitiesMaxHDownscale", vNum(4)},
+				{"IOSurfaceAcceleratorCapabilitiesMaxVDownscale", vNum(4)},
+				{"IOSurfaceAcceleratorCapabilitiesMinSourceWidth", vNum(2)},
+				{"IOSurfaceAcceleratorCapabilitiesMinSourceHeight", vNum(2)},
+				{"IOSurfaceAcceleratorCapabilitiesMinDestWidth", vNum(2)},
+				{"IOSurfaceAcceleratorCapabilitiesMinDestHeight", vNum(2)},
+			}},
+		}, id),
+		service("iDroidCamera", "AppleCamera", base, vDict{{"FirmwareLoaded", vBool(true)}}, id),
+	}
+}
+
 func buildRegistry(dt *dtNode, camera bool) *regNode {
 	id := &ids{0x100000100}
 	tree := dtToNodes(dt, id)
@@ -320,28 +345,7 @@ func buildRegistry(dt *dtNode, camera bool) *regNode {
 		service("AppleKeyStore", "AppleKeyStore", base, nil, id),
 	}
 	if camera {
-		services = append(services,
-			service("iDroidPreviewScaler", "AppleM2ScalerCSCDriver", base, vDict{
-				{"IOSurfaceAcceleratorCapabilitiesDict", vDict{
-					{"IOSurfaceAcceleratorFilterHorizontalTapsCount", vNum(2)},
-					{"IOSurfaceAcceleratorFilterVerticalTapsCount", vNum(2)},
-					{"IOSurfaceAcceleratorFilterHorizontalPhasesCount", vNum(256)},
-					{"IOSurfaceAcceleratorFilterVerticalPhasesCount", vNum(256)},
-					{"IOSurfaceAcceleratorFilterCoefficientsPrePointBits", vNum(2)},
-					{"IOSurfaceAcceleratorFilterCoefficientsPostPointBits", vNum(8)},
-					{"IOSurfaceAcceleratorCapabilitiesSymmetricScaling", vBool(false)},
-					{"IOSurfaceAcceleratorCapabilitiesMaxHUpscale", vNum(4)},
-					{"IOSurfaceAcceleratorCapabilitiesMaxVUpscale", vNum(4)},
-					{"IOSurfaceAcceleratorCapabilitiesMaxHDownscale", vNum(4)},
-					{"IOSurfaceAcceleratorCapabilitiesMaxVDownscale", vNum(4)},
-					{"IOSurfaceAcceleratorCapabilitiesMinSourceWidth", vNum(2)},
-					{"IOSurfaceAcceleratorCapabilitiesMinSourceHeight", vNum(2)},
-					{"IOSurfaceAcceleratorCapabilitiesMinDestWidth", vNum(2)},
-					{"IOSurfaceAcceleratorCapabilitiesMinDestHeight", vNum(2)},
-				}},
-			}, id),
-			service("iDroidCamera", "AppleCamera", base, vDict{{"FirmwareLoaded", vBool(true)}}, id),
-		)
+		services = append(services, cameraServices(id)...)
 	}
 	services = append(services,
 		service("IOKitDiagnostics", "IOKitDiagnostics", base, nil, id),

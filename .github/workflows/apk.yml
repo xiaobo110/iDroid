@@ -102,8 +102,9 @@ jobs:
 
       - name: ikernel
         run: scripts/build.sh
-      - name: Speaker driver, IPA installer and DNS bridge (iOS)
+      - name: Camera provider, speaker driver, IPA installer and DNS bridge (iOS)
         run: |
+          scripts/build-camera.sh
           scripts/build-audio.sh
           scripts/build-installer.sh
           scripts/build-dns.sh
