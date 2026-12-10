@@ -114,7 +114,7 @@ func TestMigrateLegacyBatteryRegistry(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			legacy := buildRegistry(dt)
+			legacy := buildRegistry(dt, false)
 			platform := legacy.children[0]
 			var batteryID uint64
 			for i, service := range platform.children {
