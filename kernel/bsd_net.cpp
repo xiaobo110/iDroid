@@ -446,7 +446,96 @@ void net_fd_closed(int fd) {
 }
 
 // The static NDK resolver cannot query this phone's DNS. Use Android's resolver
-// socket for AF_INET / SOCK_STREAM results, with the app's default network.
+// socket for AF_INET / SOCK_STREAM results, with a direct UDP DNS A-record fallback
+// if dnsproxyd is unavailable or returns no records.
+namespace {
+size_t skip_dns_name(const uint8_t* pkt, size_t len, size_t pos) {
+  size_t jumps = 0;
+  while (pos < len) {
+    uint8_t c = pkt[pos];
+    if (c == 0) return pos + 1;
+    if ((c & 0xc0) == 0xc0) return pos + 2 <= len ? pos + 2 : len + 1;
+    if ((c & 0xc0) != 0 || ++jumps > 64) return len + 1;
+    pos += 1 + c;
+  }
+  return len + 1;
+}
+
+size_t udp_resolve4_server(const char* name, size_t name_len, uint32_t server_be,
+                           int timeout_ms, uint8_t* out, size_t cap) {
+  if (!server_be || cap < 4) return 0;
+  uint8_t q[512] = {};
+  uint16_t txid = 0x1d42;
+  fill_random(reinterpret_cast<uint8_t*>(&txid), sizeof txid);
+  q[0] = static_cast<uint8_t>(txid >> 8);
+  q[1] = static_cast<uint8_t>(txid & 0xff);
+  q[2] = 0x01;  // RD = 1
+  q[5] = 0x01;  // QDCOUNT = 1
+  size_t pos = 12;
+  size_t i = 0;
+  while (i < name_len) {
+    if (name[i] == '.') {
+      ++i;
+      continue;
+    }
+    size_t start = i;
+    while (i < name_len && name[i] != '.') ++i;
+    size_t lbl = i - start;
+    if (lbl == 0 || lbl > 63 || pos + 1 + lbl + 5 >= sizeof q) return 0;
+    q[pos++] = static_cast<uint8_t>(lbl);
+    memcpy(q + pos, name + start, lbl);
+    pos += lbl;
+  }
+  if (pos == 12 || pos + 5 >= sizeof q) return 0;
+  q[pos++] = 0;
+  q[pos++] = 0; q[pos++] = 1;  // QTYPE = A
+  q[pos++] = 0; q[pos++] = 1;  // QCLASS = IN
+
+  int ufd = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+  if (ufd < 0) return 0;
+  timeval tv{timeout_ms / 1000, (timeout_ms % 1000) * 1000};
+  setsockopt(ufd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+  setsockopt(ufd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+  sockaddr_in dst{};
+  dst.sin_family = AF_INET;
+  dst.sin_port = htons(53);
+  dst.sin_addr.s_addr = server_be;
+  size_t written = 0;
+  uint8_t resp[512];
+  if (connect(ufd, reinterpret_cast<sockaddr*>(&dst), sizeof dst) == 0 &&
+      send(ufd, q, pos, MSG_NOSIGNAL) == static_cast<ssize_t>(pos)) {
+    ssize_t r = recv(ufd, resp, sizeof resp, 0);
+    if (r >= 12 && resp[0] == q[0] && resp[1] == q[1] &&
+        (resp[2] & 0x80) != 0 && (resp[3] & 0x0f) == 0) {
+      uint16_t qd = (static_cast<uint16_t>(resp[4]) << 8) | resp[5];
+      uint16_t an = (static_cast<uint16_t>(resp[6]) << 8) | resp[7];
+      size_t rpos = 12;
+      size_t rlen = static_cast<size_t>(r);
+      for (uint16_t k = 0; k < qd && rpos <= rlen; ++k) {
+        rpos = skip_dns_name(resp, rlen, rpos);
+        rpos += 4;
+      }
+      for (uint16_t k = 0; k < an && rpos <= rlen && written + 4 <= cap; ++k) {
+        rpos = skip_dns_name(resp, rlen, rpos);
+        if (rpos + 10 > rlen) break;
+        uint16_t rtype = (static_cast<uint16_t>(resp[rpos]) << 8) | resp[rpos + 1];
+        uint16_t rclass = (static_cast<uint16_t>(resp[rpos + 2]) << 8) | resp[rpos + 3];
+        uint16_t rdlen = (static_cast<uint16_t>(resp[rpos + 8]) << 8) | resp[rpos + 9];
+        rpos += 10;
+        if (rpos + rdlen > rlen) break;
+        if (rtype == 1 && rclass == 1 && rdlen == 4) {
+          memcpy(out + written, resp + rpos, 4);
+          written += 4;
+        }
+        rpos += rdlen;
+      }
+    }
+  }
+  close(ufd);
+  return written;
+}
+}  // namespace
+
 Sys resolve4(const uint64_t* a) {
   if (!a[5] || a[5] > 254) return Sys::fail(d::EINVAL_);
   if (!vm::range_in_guest(a[4], a[5]) || !vm::range_in_guest(a[3], sizeof(size_t)))
@@ -460,31 +549,49 @@ Sys resolve4(const uint64_t* a) {
   if (!cap) return Sys::ok();
   if (!vm::range_in_guest(a[2], cap)) return Sys::fail(d::EFAULT_);
   int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-  if (fd < 0) return Sys::fail(d::err(errno));
-  timeval tv{5, 0};
-  setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
-  setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
-  sockaddr_un server{AF_UNIX, "/dev/socket/dnsproxyd"};
-  char query[320];
-  int n = snprintf(query, sizeof query, "getaddrinfo %.*s ^ 0 2 1 6 0", int(a[5]), name) + 1;
-  char status[4];
-  if (connect(fd, reinterpret_cast<sockaddr*>(&server), sizeof server) == 0 &&
-      send(fd, query, n, MSG_NOSIGNAL) == n && recv(fd, status, 4, MSG_WAITALL) == 4 &&
-      !memcmp(status, "222", 4)) {
-    // Presence, flags, family, type, protocol and address length are big-endian.
-    // The sockaddr itself is native. No canonical name was requested.
-    uint32_t present;
-    struct Result { uint32_t header[5]; sockaddr_in addr; uint32_t canon_len; } result;
-    static_assert(sizeof(Result) == 40);
-    while (*len + 4 <= cap && recv(fd, &present, sizeof present, MSG_WAITALL) == sizeof present && present &&
-           recv(fd, &result, sizeof result, MSG_WAITALL) == sizeof result &&
-           ntohl(result.header[4]) == sizeof(sockaddr_in) &&
-           result.addr.sin_family == AF_INET && !result.canon_len) {
-      memcpy(gp<uint8_t>(a[2]) + *len, &result.addr.sin_addr, 4);
-      *len += 4;
+  if (fd >= 0) {
+    timeval tv{5, 0};
+    setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof tv);
+    setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+    sockaddr_un server{AF_UNIX, "/dev/socket/dnsproxyd"};
+    char query[320];
+    int n = snprintf(query, sizeof query, "getaddrinfo %.*s ^ 0 2 1 6 0", int(a[5]), name) + 1;
+    char status[4];
+    if (connect(fd, reinterpret_cast<sockaddr*>(&server), sizeof server) == 0 &&
+        send(fd, query, n, MSG_NOSIGNAL) == n && recv(fd, status, 4, MSG_WAITALL) == 4 &&
+        !memcmp(status, "222", 4)) {
+      // Presence, flags, family, type, protocol and address length are big-endian.
+      // The sockaddr itself is native. No canonical name was requested.
+      uint32_t present;
+      struct Result { uint32_t header[5]; sockaddr_in addr; uint32_t canon_len; } result;
+      static_assert(sizeof(Result) == 40);
+      while (*len + 4 <= cap && recv(fd, &present, sizeof present, MSG_WAITALL) == sizeof present && present &&
+             recv(fd, &result, sizeof result, MSG_WAITALL) == sizeof result &&
+             ntohl(result.header[4]) == sizeof(sockaddr_in) &&
+             result.addr.sin_family == AF_INET && !result.canon_len) {
+        memcpy(gp<uint8_t>(a[2]) + *len, &result.addr.sin_addr, 4);
+        *len += 4;
+      }
+    }
+    close(fd);
+  }
+  if (*len == 0) {
+    wifi::Report wr{};
+    wifi::current(&wr);
+    uint32_t servers[3] = {wr.ipv4_gw, htonl(0xdf050505u), htonl(0x08080808u)};  // gw, 223.5.5.5, 8.8.8.8
+    for (int idx = 0; idx < 3 && *len == 0; ++idx) {
+      if (!servers[idx]) continue;
+      *len = udp_resolve4_server(name, a[5], servers[idx], idx == 0 ? 800 : 1500, gp<uint8_t>(a[2]), cap);
+      if (*len > 0) {
+        char ip_str[INET_ADDRSTRLEN] = "";
+        inet_ntop(AF_INET, &servers[idx], ip_str, sizeof ip_str);
+        logf("ikernel: dns fallback (%s): %.*s -> %zu addr(s)", ip_str, int(a[5]), name, *len / 4);
+      }
+    }
+    if (*len == 0) {
+      logf("ikernel: dns failed: %.*s", int(a[5]), name);
     }
   }
-  close(fd);
   return Sys::ok();
 }
 
