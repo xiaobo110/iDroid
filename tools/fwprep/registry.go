@@ -304,7 +304,32 @@ func volumeUUID(bsd string) string {
 	return fmt.Sprintf("D27A%08X-0000-4000-8000-000000000001", h.Sum32()%0xFFFFFFFF)
 }
 
-func buildRegistry(dt *dtNode) *regNode {
+func cameraServices(id *ids) []*regNode {
+	return []*regNode{
+		service("iDroidPreviewScaler", "AppleM2ScalerCSCDriver", base, vDict{
+			{"IOSurfaceAcceleratorCapabilitiesDict", vDict{
+				{"IOSurfaceAcceleratorFilterHorizontalTapsCount", vNum(2)},
+				{"IOSurfaceAcceleratorFilterVerticalTapsCount", vNum(2)},
+				{"IOSurfaceAcceleratorFilterHorizontalPhasesCount", vNum(256)},
+				{"IOSurfaceAcceleratorFilterVerticalPhasesCount", vNum(256)},
+				{"IOSurfaceAcceleratorFilterCoefficientsPrePointBits", vNum(2)},
+				{"IOSurfaceAcceleratorFilterCoefficientsPostPointBits", vNum(8)},
+				{"IOSurfaceAcceleratorCapabilitiesSymmetricScaling", vBool(false)},
+				{"IOSurfaceAcceleratorCapabilitiesMaxHUpscale", vNum(4)},
+				{"IOSurfaceAcceleratorCapabilitiesMaxVUpscale", vNum(4)},
+				{"IOSurfaceAcceleratorCapabilitiesMaxHDownscale", vNum(4)},
+				{"IOSurfaceAcceleratorCapabilitiesMaxVDownscale", vNum(4)},
+				{"IOSurfaceAcceleratorCapabilitiesMinSourceWidth", vNum(2)},
+				{"IOSurfaceAcceleratorCapabilitiesMinSourceHeight", vNum(2)},
+				{"IOSurfaceAcceleratorCapabilitiesMinDestWidth", vNum(2)},
+				{"IOSurfaceAcceleratorCapabilitiesMinDestHeight", vNum(2)},
+			}},
+		}, id),
+		service("iDroidCamera", "AppleCamera", base, vDict{{"FirmwareLoaded", vBool(true)}}, id),
+	}
+}
+
+func buildRegistry(dt *dtNode, camera bool) *regNode {
 	id := &ids{0x100000100}
 	tree := dtToNodes(dt, id)
 	// Only services the kernel implements (or that are harmless when present) are published:
@@ -318,9 +343,14 @@ func buildRegistry(dt *dtNode) *regNode {
 		service("IOCoreSurfaceRoot", "IOSurfaceRoot", base, nil, id), // IOSurface matches it by this name
 		service("AppleSEPManager", "AppleSEPManager", base, nil, id),
 		service("AppleKeyStore", "AppleKeyStore", base, nil, id),
+	}
+	if camera {
+		services = append(services, cameraServices(id)...)
+	}
+	services = append(services,
 		service("IOKitDiagnostics", "IOKitDiagnostics", base, nil, id),
 		service("IOUserServer", "IOUserServer", base, nil, id),
-	}
+	)
 	// Storage: the NVMe-backed APFS container and its volumes, as the boot sees them.
 	media := []string{"IOMedia", "IOStorage", "IOService", "IORegistryEntry", "OSObject"}
 	const apfsContent = "41504653-0000-11AA-AA11-00306543ECAC"
@@ -574,12 +604,12 @@ func readDeviceTree(path string) (*dtNode, []byte, error) {
 }
 
 // makeRegistry turns the phone's DeviceTree (an IM4P, or its payload) into registry.bin.
-func makeRegistry(devicetree, out string) error {
+func makeRegistry(devicetree, out string, camera bool) error {
 	dt, _, err := readDeviceTree(devicetree)
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(out, serializeRegistry(nodeValue(buildRegistry(dt))), 0o644)
+	return os.WriteFile(out, serializeRegistry(nodeValue(buildRegistry(dt, camera))), 0o644)
 }
 
 // Bump whenever what buildRegistry makes changes: a root made before is made again at its
@@ -644,7 +674,7 @@ func writeRegistry(dir string, dt *dtNode, keepTree []byte) error {
 			return err
 		}
 	}
-	return writeRegistryAndStamp(dir, nodeValue(buildRegistry(dt)))
+	return writeRegistryAndStamp(dir, nodeValue(buildRegistry(dt, false)))
 }
 
 func writeRegistryAndStamp(dir string, v value) error {
@@ -678,9 +708,10 @@ func writeRegistryFile(path string, data []byte) error {
 func registryCmd(args []string) error {
 	fl := flag.NewFlagSet("registry", flag.ExitOnError)
 	root := fl.String("root", "", "the root whose registry to make again if an older fwprep made it")
+	camera := fl.Bool("camera", false, "include the experimental D27 camera and preview scaler in an output registry")
 	fl.Parse(args)
 	if *root != "" {
-		if fl.NArg() > 1 {
+		if *camera || fl.NArg() > 1 {
 			usage()
 		}
 		made, err := refreshRegistry(*root, fl.Arg(0))
@@ -692,5 +723,5 @@ func registryCmd(args []string) error {
 	if fl.NArg() != 2 {
 		usage()
 	}
-	return makeRegistry(fl.Arg(0), fl.Arg(1))
+	return makeRegistry(fl.Arg(0), fl.Arg(1), *camera)
 }

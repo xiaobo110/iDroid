@@ -1,6 +1,6 @@
 # Builds the Android app on ubuntu-24.04 with ikernel and fwprep built from source,
-# reusing the prebuilt GPU host/Metal bundle and iOS guest daemons/driver from the
-# official v0.3 release APK so no macOS/Xcode runner is required.
+# builds the iOS camera provider (ISP.mediacapture) on macos-15, and reuses the
+# prebuilt GPU host/Metal bundle and audio/dns/installer binaries from v0.3.
 name: APK
 
 on:
@@ -23,7 +23,24 @@ env:
   NDK_VERSION: 29.0.14206865
 
 jobs:
+  camera:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Camera provider (iOS)
+        run: |
+          xcrun --sdk iphoneos --show-sdk-version
+          scripts/build-camera.sh
+          test -f build/camera/ISP.mediacapture
+      - uses: actions/upload-artifact@v7
+        with:
+          name: guest-camera
+          path: build/camera/ISP.mediacapture
+          if-no-files-found: error
+
   build:
+    needs: camera
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -60,8 +77,14 @@ jobs:
           echo "ANDROID_NDK=$SDK/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
           command -v ninja >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q ninja-build; }
 
+      - uses: actions/download-artifact@v8
+        with:
+          name: guest-camera
+          path: build/camera
+
       - name: Prebuilt GPU and iOS guest binaries from v0.3
         run: |
+          test -f build/camera/ISP.mediacapture
           curl -fsSL -o /tmp/iDroid-v0.3.apk https://github.com/tiann/iDroid/releases/download/v0.3/iDroid-v0.3.apk
           rm -rf /tmp/v03 && mkdir -p /tmp/v03
           unzip -q /tmp/iDroid-v0.3.apk -d /tmp/v03
@@ -115,7 +138,7 @@ jobs:
             export VERSION_NAME="0.3-fix-$(git rev-parse --short HEAD)"
           fi
           scripts/build-apk.sh | tee build/apk.log
-          if grep -E '^build-apk\.sh: no (build/gpu:|Go|build/guest-|build/android)' build/apk.log; then exit 1; fi
+          if grep -E '^build-apk\.sh: no (build/gpu:|Go|build/guest-|build/android|build/camera/)' build/apk.log; then exit 1; fi
           NAME=iDroid-${GITHUB_REF_NAME//\//-}
           [[ "$GITHUB_REF" == refs/tags/* ]] || NAME=iDroid-$(git rev-parse --short HEAD)
           mkdir -p out && cp build/apk/idroid.apk "out/$NAME.apk"
@@ -139,8 +162,8 @@ jobs:
             gh release upload "$TAG" out/*.apk out/*.sha256 --clobber
           else
             gh release create "$TAG" out/*.apk out/*.sha256 \
-              --title "iDroid Wi-Fi & Touch Fix (${{ env.NAME }})" \
-              --notes "Automated build from commit $(git rev-parse --short HEAD) with Wi-Fi en0 bridge and touch pipeline fixes." \
+              --title "iDroid Wi-Fi, Touch & Camera Fix (${{ env.NAME }})" \
+              --notes "Automated build from commit $(git rev-parse --short HEAD) with Wi-Fi en0 bridge, UDP DNS fallback, touch fixes, and camera support." \
               --prerelease
           fi
 
