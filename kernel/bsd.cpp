@@ -35,6 +35,7 @@
 #include "proc.h"
 #include "trap.h"
 #include "vm.h"
+#include "wifi.h"
 #include "gen/trap_names.inc"
 
 namespace idroid { extern char g_exe_path[1024]; }
@@ -892,6 +893,11 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       return host(r);
     }
     case B_write: case B_write_nocancel: {
+      {
+        Sys route_res;
+        if (wifi::handle_route_write(static_cast<int>(a[0]), a[1], a[2], &route_res))
+          return route_res;
+      }
       if (log_on(Log::kTrap) && a[2] < 1024) {
         char t[200];
         size_t m = a[2] < sizeof t - 1 ? a[2] : sizeof t - 1;
@@ -1101,9 +1107,17 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
       if (static_cast<uint32_t>(a[1]) == 0x40087468u) {  // TIOCGWINSZ
         return host(ioctl(static_cast<int>(a[0]), 0x5413, gp<void>(a[2])));
       }
+      {
+        Sys wifi_res;
+        if (wifi::handle_ioctl(static_cast<int>(a[0]), static_cast<uint32_t>(a[1]), a[2], &wifi_res))
+          return wifi_res;
+      }
       switch (static_cast<uint32_t>(a[1])) {
-        case 0x800c6502u:  // SIOCSKEVFILT: the kernel event socket's filter
-          return Sys::ok();
+        case 0x800c6502u: {  // SIOCSKEVFILT: the kernel event socket's filter
+          Sys kev_res;
+          wifi::set_kev_filter(static_cast<int>(a[0]), a[2], &kev_res);
+          return kev_res;
+        }
         case 0xc0644e03u:  // CTLIOCGINFO (struct ctl_info: id, name[96]): any name has id 1
           if (a[2]) { uint32_t id = 1; memcpy(gp<void>(a[2]), &id, 4); }
           return Sys::ok();

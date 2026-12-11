@@ -3,6 +3,7 @@
 #include "proc.h"
 
 #include "battery.h"
+#include "wifi.h"
 #include "gpu.h"
 #include "hostlink.h"
 #include "iokit.h"
@@ -48,8 +49,12 @@ constexpr int kMaxProcs = 512;
 pid_t fork_guest() {
   battery::before_fork();
   hostlink::battery_before_fork();
+  wifi::before_fork();
+  hostlink::wifi_before_fork();
   pid_t child = ::fork();
   const int saved_errno = errno;
+  hostlink::wifi_after_fork(child == 0);
+  wifi::after_fork(child == 0);
   hostlink::battery_after_fork(child == 0);
   battery::after_fork(child == 0);
   errno = saved_errno;

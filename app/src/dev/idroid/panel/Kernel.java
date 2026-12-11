@@ -50,6 +50,8 @@ final class Kernel {
         cmd.add(new File(home, "root").getPath());
         cmd.add("--battery-socket");
         cmd.add(BatteryLink.socketPath(c).getPath());
+        cmd.add("--wifi-socket");
+        cmd.add(WifiLink.socketPath(c).getPath());
         GuestFiles.install(c, new File(home, "root"));  // the speaker's driver, the app installer, an 8-bit framebuffer
         java.util.List<String> gpu = Gpu.start(c, home);  // hardware rendering, where the GPU's host starts
         cmd.addAll(gpu);
