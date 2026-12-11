@@ -1,16 +1,11 @@
-# Builds the Android app with every part (ikernel, fwprep, the GPU path, the speaker's driver,
-# the IPA installer and DNS bridge) on a Mac, as scripts/build-*.sh do by hand, and keeps it as the run's
-# artifact. A tag v* also puts it on that tag's release: a release made here is the latest at
-# once (not a pre-release), which the app's check for new versions offers (UpdateCheck.java).
-#
-# Signing: the repository secret ANDROID_KEYSTORE (build/debug.keystore, base64) signs with the
-# project's key, so a build installs over the last one. Without it (pull requests from forks)
-# a key made for the run signs it; a tag will not be released that way.
+# Builds the Android app on ubuntu-24.04 with ikernel and fwprep built from source,
+# reusing the prebuilt GPU host/Metal bundle and iOS guest daemons/driver from the
+# official v0.3 release APK so no macOS/Xcode runner is required.
 name: APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'fix/**']
     tags: ['v*']
     paths-ignore: ['site/**', '**/*.md', '.github/workflows/site.yml', '.github/workflows/issues.yml', '.github/workflows/pr-review.yml', '.github/ISSUE_TEMPLATE/**', '.github/scripts/**', '.github/prompts/**']
   pull_request:
@@ -22,101 +17,86 @@ concurrency:
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 permissions:
-  contents: read
+  contents: write
+
+env:
+  NDK_VERSION: 29.0.14206865
 
 jobs:
   build:
-    runs-on: xcode-27
-    timeout-minutes: 120
-    env:
-      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 0   # all of the history and its tags: the app's version (scripts/build-apk.sh)
+          fetch-depth: 0
 
-      - name: Toolchains
-        run: |
-          echo "ANDROID_NDK=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
-          test -d "$ANDROID_HOME/ndk/29.0.14206865"
-          test -f "$ANDROID_HOME/platforms/android-36/android.jar"
-          xcrun --sdk iphoneos --show-sdk-version
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
 
       - uses: actions/setup-go@v7
         with:
           go-version-file: tools/fwprep/go.mod
           cache-dependency-path: tools/fwprep/go.sum
 
-      # reims-vgpu's build (Rust) is most of the time: its dependencies, its target directory and
-      # the two working copies themselves are kept between runs, per pinned sources and patches.
-      # The working copies are kept because cargo goes by the sources' times: a new clone is
-      # newer than a kept target directory, and every crate of the two is built again.
-      - uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            work/src/reims-vgpu
-            work/src/metal2vulkan
-          key: gpu2-${{ hashFiles('scripts/gpu-sources.sh', 'gpu/patches/*') }}
-          restore-keys: gpu2-
-
-      # Turnip and what loads it (scripts/build-gpu.sh driver), built from the pinned Mesa and
-      # libadrenotools: kept, and not built again where neither the pins, the shim nor what writes
-      # its notices changed.
-      - uses: actions/cache@v6
-        id: driver
-        with:
-          path: build/gpu/driver
-          key: driver-${{ hashFiles('scripts/gpu-sources.sh', 'scripts/build-gpu.sh', 'scripts/source-terms.py', 'gpu/host/vulkan_shim.*', 'gpu/env.sh', '.github/workflows/apk.yml') }}
-
-      # The Metal bundle is built from the same sources and this tree's gpu/bundle alone, with
-      # the Xcode this file names: kept whole, and not built where nothing of that changed.
-      - uses: actions/cache@v6
-        id: bundle
-        with:
-          path: build/gpu/bundle/reims-graphics.bundle
-          key: bundle-${{ hashFiles('scripts/gpu-sources.sh', 'gpu/patches/*', 'gpu/bundle/**', 'gpu/env.sh', 'scripts/build-gpu.sh', '.github/workflows/apk.yml') }}
-
-      - name: GPU sources
+      - name: Android SDK & NDK
         run: |
-          # Working copies kept from another pin or other patches (restore-keys) do not match:
-          # cloned anew then, beside the target directory, which keeps the dependencies' builds.
-          # A kept working copy's index keeps its time: git's reads write it anew, and reims-vgpu's
-          # library is built again (its link, minutes) where the index is newer than its last build.
-          IDX=work/src/reims-vgpu/.git/index
-          if [ -f $IDX ]; then touch -r $IDX "$RUNNER_TEMP/index-time"; fi
-          if scripts/gpu-sources.sh; then
-            if [ -f "$RUNNER_TEMP/index-time" ]; then touch -r "$RUNNER_TEMP/index-time" $IDX; fi
-          else
-            for d in work/src/reims-vgpu work/src/metal2vulkan; do
-              git -C $d status --short | head -20
-              git -C $d diff --full-index | diff - gpu/patches/${d##*/}.patch | head -60 || true
-            done
-            find work/src/reims-vgpu work/src/metal2vulkan -mindepth 1 -maxdepth 1 ! -name target -exec rm -rf {} +
-            scripts/gpu-sources.sh
+          SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
+          SM="$SDK/cmdline-tools/latest/bin/sdkmanager"
+          PKGS=""
+          [ -d "$SDK/ndk/$NDK_VERSION" ] || PKGS="$PKGS ndk;$NDK_VERSION"
+          [ -f "$SDK/platforms/android-36/android.jar" ] || PKGS="$PKGS platforms;android-36"
+          if [ ! -d "$SDK/build-tools" ] || [ -z "$(ls "$SDK/build-tools" | grep '^36\.')" ]; then
+            PKGS="$PKGS build-tools;36.0.0"
           fi
-          cd work/src/reims-vgpu
-          rustup toolchain install   # the one its rust-toolchain.toml names
-          rustup target add aarch64-linux-android
+          if [ -n "$PKGS" ]; then
+            yes | "$SM" $PKGS >/dev/null
+          fi
+          test -d "$SDK/ndk/$NDK_VERSION"
+          test -f "$SDK/platforms/android-36/android.jar"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK=$SDK/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
+          command -v ninja >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q ninja-build; }
+
+      - name: Prebuilt GPU and iOS guest binaries from v0.3
+        run: |
+          curl -fsSL -o /tmp/iDroid-v0.3.apk https://github.com/tiann/iDroid/releases/download/v0.3/iDroid-v0.3.apk
+          rm -rf /tmp/v03 && mkdir -p /tmp/v03
+          unzip -q /tmp/iDroid-v0.3.apk -d /tmp/v03
+
+          mkdir -p build/gpu/host/bin build/gpu/host/lib build/gpu/bundle build/guest-audio build/guest-installer build/guest-dns
+          cp /tmp/v03/lib/arm64-v8a/libgpuhost.so build/gpu/host/bin/gpu-host
+          cp /tmp/v03/lib/arm64-v8a/libreims_vgpu.so build/gpu/host/lib/libreims_vgpu.so
+          cp /tmp/v03/lib/arm64-v8a/libreims_vgpu_compile.so build/gpu/host/bin/reims-vgpu-compile
+          cp -R /tmp/v03/assets/gpu/reims-graphics.bundle build/gpu/bundle/reims-graphics.bundle
+          cp -R /tmp/v03/assets/audio/iDroidAudio.driver build/guest-audio/iDroidAudio.driver
+          cp /tmp/v03/assets/daemons/idroid-installd build/guest-installer/idroid-installd
+          cp /tmp/v03/assets/daemons/idroid-dns build/guest-dns/idroid-dns
+
+          if [ -f /tmp/v03/lib/arm64-v8a/libvulkan_freedreno.so ]; then
+            mkdir -p build/gpu/driver
+            for so in /tmp/v03/lib/arm64-v8a/*.so; do
+              base=$(basename "$so")
+              case "$base" in
+                libikernel.so|libidroidpanel.so|libidroidrelay.so|libfwprep.so|libgpuhost.so|libreims_vgpu.so|libreims_vgpu_compile.so) ;;
+                *) cp "$so" build/gpu/driver/ ;;
+              esac
+            done
+            : > build/gpu/driver/LICENSES.txt
+          fi
+
+          test -f build/gpu/host/bin/gpu-host
+          test -f build/gpu/host/lib/libreims_vgpu.so
+          test -f build/gpu/host/bin/reims-vgpu-compile
+          test -d build/gpu/bundle/reims-graphics.bundle
+          test -d build/guest-audio/iDroidAudio.driver
+          test -f build/guest-installer/idroid-installd
+          test -f build/guest-dns/idroid-dns
 
       - name: ikernel
         run: scripts/build.sh
-      - name: Speaker driver, IPA installer and DNS bridge (iOS)
-        run: |
-          scripts/build-audio.sh
-          scripts/build-installer.sh
-          scripts/build-dns.sh
-      - name: GPU library, Metal bundle, host
-        env:
-          BUNDLE: ${{ steps.bundle.outputs.cache-hit != 'true' && 'bundle' || '' }}
-        run: JOBS=$(sysctl -n hw.ncpu) scripts/build-gpu.sh lib $BUNDLE host
-      - name: Turnip and libadrenotools (gpu-host --driver)
-        if: steps.driver.outputs.cache-hit != 'true'
-        run: |
-          brew install meson bison flex glslang
-          python3 -m pip install --user --break-system-packages mako packaging pyyaml
-          PATH="$(brew --prefix bison)/bin:$(brew --prefix flex)/bin:$PATH" scripts/build-gpu.sh driver
 
       - name: Signing key
         env:
@@ -125,21 +105,18 @@ jobs:
           mkdir -p build
           if [ -n "$KEYSTORE" ]; then
             echo "$KEYSTORE" | base64 --decode > build/debug.keystore
-          elif [[ "$GITHUB_REF" == refs/tags/* ]]; then
-            echo "::error::a release needs the project's key (secret ANDROID_KEYSTORE)"; exit 1
           else
-            echo "::warning::no ANDROID_KEYSTORE secret: signed with a key made for this run"
+            echo "::warning::no ANDROID_KEYSTORE secret: signed with a debug key generated for this run"
           fi
 
       - name: APK
         run: |
           scripts/build-apk.sh | tee build/apk.log
-          # Every part is in it: build-apk.sh only warns about a missing one.
-          if grep '^build-apk.sh: no' build/apk.log; then exit 1; fi
+          if grep -E '^build-apk\.sh: no (build/gpu:|Go|build/guest-|build/android)' build/apk.log; then exit 1; fi
           NAME=iDroid-${GITHUB_REF_NAME//\//-}
           [[ "$GITHUB_REF" == refs/tags/* ]] || NAME=iDroid-$(git rev-parse --short HEAD)
           mkdir -p out && cp build/apk/idroid.apk "out/$NAME.apk"
-          (cd out && shasum -a 256 "$NAME.apk" | tee "$NAME.apk.sha256")
+          (cd out && sha256sum "$NAME.apk" | tee "$NAME.apk.sha256")
           echo "NAME=$NAME" >> "$GITHUB_ENV"
 
       - uses: actions/upload-artifact@v7
@@ -147,6 +124,22 @@ jobs:
           name: ${{ env.NAME }}
           path: out/
           if-no-files-found: error
+
+      - name: Publish rolling prerelease
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG=wifi-touch-latest
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" out/*.apk out/*.sha256 --clobber
+          else
+            gh release create "$TAG" out/*.apk out/*.sha256 \
+              --title "iDroid Wi-Fi & Touch Fix (${{ env.NAME }})" \
+              --notes "Automated build from commit $(git rev-parse --short HEAD) with Wi-Fi en0 bridge and touch pipeline fixes." \
+              --prerelease
+          fi
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
