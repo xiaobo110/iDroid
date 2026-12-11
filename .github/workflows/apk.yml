@@ -111,6 +111,9 @@ jobs:
 
       - name: APK
         run: |
+          if [ -z "${VERSION_NAME:-}" ] && ! git describe --tags --match 'v[0-9]*' >/dev/null 2>&1; then
+            export VERSION_NAME="0.3-fix-$(git rev-parse --short HEAD)"
+          fi
           scripts/build-apk.sh | tee build/apk.log
           if grep -E '^build-apk\.sh: no (build/gpu:|Go|build/guest-|build/android)' build/apk.log; then exit 1; fi
           NAME=iDroid-${GITHUB_REF_NAME//\//-}
