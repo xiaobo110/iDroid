@@ -704,6 +704,21 @@ void resolve4_linux_dns(const char* name, size_t name_len, uint8_t* out, size_t 
     }
     fclose(f);
   }
+  if (nservers == 0) {
+    wifi::Report wr{};
+    wifi::current(&wr);
+    uint32_t fallbacks[3] = {wr.ipv4_gw, htonl(0xdf050505u), htonl(0x08080808u)};
+    for (uint32_t ip : fallbacks) {
+      if (!ip || nservers >= 4) continue;
+      auto* sa = reinterpret_cast<sockaddr_in*>(&servers[nservers].addr);
+      sa->sin_family = AF_INET;
+      sa->sin_port = htons(53);
+      sa->sin_addr.s_addr = ip;
+      servers[nservers].len = sizeof(sockaddr_in);
+      servers[nservers].family = AF_INET;
+      ++nservers;
+    }
+  }
   if (nservers == 0) return;
 
   uint8_t pkt[512];
@@ -852,8 +867,13 @@ Sys resolve4(const uint64_t* a) {
     }
   }
   close(fd);
-  if (!used_android_dns) {
+  if (*len == 0) {
     resolve4_linux_dns(name, a[5], gp<uint8_t>(a[2]), cap, len);
+    if (*len > 0 && used_android_dns) {
+      logf("ikernel: dns fallback (udp): %.*s -> %zu addr(s)", int(a[5]), name, *len / 4);
+    } else if (*len == 0) {
+      logf("ikernel: dns failed: %.*s", int(a[5]), name);
+    }
   }
   return Sys::ok();
 }
