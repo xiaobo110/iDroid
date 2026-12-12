@@ -1,6 +1,6 @@
-# Builds all updated components from source across macos-15 (iOS guest binaries
-# and Metal bundle) and ubuntu-24.04 (reims-vgpu, gpu-host, ikernel, fwprep, APK),
-# reusing only the unchanged Turnip/adrenotools driver from v0.5.
+# Builds all updated components from source across macos-15 (camera and installer)
+# and ubuntu-24.04 (reims-vgpu, gpu-host, ikernel, fwprep, APK), reusing only the
+# unchanged v0.5 binaries (reims-graphics.bundle, iDroidAudio.driver, idroid-dns, Turnip).
 name: APK
 
 on:
@@ -26,47 +26,24 @@ env:
 jobs:
   ios-guest:
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/cache@v6
-        id: bundle
-        with:
-          path: |
-            build/gpu/bundle/reims-graphics.bundle
-            build/gpu/bundle-watch/reims-graphics.bundle
-          key: bundle-${{ hashFiles('gpu/sources.lock', 'gpu/patches/**', 'gpu/bundle/**', 'gpu/env.sh', '.github/workflows/apk.yml') }}
-
-      - name: Camera, audio, installer and DNS bridge (iOS)
+      - name: Camera provider and IPA installer (iOS)
         run: |
           xcrun --sdk iphoneos --show-sdk-version
           scripts/build-camera.sh
-          scripts/build-audio.sh
           scripts/build-installer.sh
-          scripts/build-dns.sh
           test -f build/camera/ISP.mediacapture
-          test -d build/guest-audio/iDroidAudio.driver
           test -f build/guest-installer/idroid-installd
-          test -f build/guest-dns/idroid-dns
-
-      - name: Metal bundle (iOS / watchOS)
-        if: steps.bundle.outputs.cache-hit != 'true'
-        run: |
-          scripts/gpu-sources.sh
-          JOBS=$(sysctl -n hw.ncpu) scripts/build-gpu.sh bundle
-          test -d build/gpu/bundle/reims-graphics.bundle
 
       - uses: actions/upload-artifact@v7
         with:
           name: ios-guest
           path: |
             build/camera/ISP.mediacapture
-            build/guest-audio/iDroidAudio.driver
             build/guest-installer/idroid-installd
-            build/guest-dns/idroid-dns
-            build/gpu/bundle/reims-graphics.bundle
-            build/gpu/bundle-watch/reims-graphics.bundle
           if-no-files-found: error
 
   build:
@@ -146,11 +123,18 @@ jobs:
           test -f build/gpu/host/lib/libreims_vgpu.so
           test -f build/gpu/host/bin/reims-vgpu-compile
 
-      - name: Prebuilt Turnip driver from v0.5
+      - name: Unchanged prebuilts from v0.5 (bundle, audio, dns, Turnip)
         run: |
           curl -fsSL -o /tmp/iDroid-v0.5.apk https://github.com/tiann/iDroid/releases/download/v0.5/iDroid-v0.5.apk
-          rm -rf /tmp/v05 && mkdir -p /tmp/v05 build/gpu/driver
+          rm -rf /tmp/v05 && mkdir -p /tmp/v05 build/gpu/bundle build/gpu/driver build/guest-audio build/guest-dns
           unzip -q /tmp/iDroid-v0.5.apk -d /tmp/v05
+          cp -R /tmp/v05/assets/gpu/reims-graphics.bundle build/gpu/bundle/reims-graphics.bundle
+          if [ -d /tmp/v05/assets/gpu-watch/reims-graphics.bundle ]; then
+            mkdir -p build/gpu/bundle-watch
+            cp -R /tmp/v05/assets/gpu-watch/reims-graphics.bundle build/gpu/bundle-watch/reims-graphics.bundle
+          fi
+          cp -R /tmp/v05/assets/audio/iDroidAudio.driver build/guest-audio/iDroidAudio.driver
+          cp /tmp/v05/assets/daemons/idroid-dns build/guest-dns/idroid-dns
           for so in /tmp/v05/lib/arm64-v8a/*.so; do
             base=$(basename "$so")
             case "$base" in
@@ -202,7 +186,7 @@ jobs:
           TAG="v0.5.${{ github.run_number }}"
           gh release create "$TAG" out/*.apk out/*.sha256 \
             --title "iDroid $TAG (${{ env.NAME }})" \
-            --notes "Full-source v0.5+ fixed-key build from commit $(git rev-parse --short HEAD) (reims-vgpu, gpu-host, idroid-installd, audio, dns, camera, ikernel + Wi-Fi en0 bridge, UDP DNS fallback, touch guards)." \
+            --notes "Full-source v0.5+ fixed-key build from commit $(git rev-parse --short HEAD) (reims-vgpu, gpu-host, idroid-installd, camera, ikernel + Wi-Fi en0 bridge, UDP DNS fallback, touch guards)." \
             --latest --target "$GITHUB_SHA"
 
   release:
