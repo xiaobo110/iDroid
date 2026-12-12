@@ -29,6 +29,7 @@
 #include "path.h"
 #include "trap.h"
 #include "vm.h"
+#include "wifi.h"
 
 namespace idroid { extern char g_exe_path[1024]; }
 
@@ -382,9 +383,16 @@ Sys open_socket(int domain, int type, int protocol) {
     if (fd >= 0) set_inert_ctl(fd, false);
     return host(fd);
   }
-  // PF_SYSTEM: configd needs an event socket even when no events arrive.
+  // PF_SYSTEM SYSPROTO_EVENT: backed by a datagram socketpair so wifid and configd
+  // receive Darwin 802.11 and data-link kernel events via kqueue/recv.
   if (domain == 32 && protocol == 1) {
-    int fd = eventfd(0, EFD_CLOEXEC | EFD_NONBLOCK);
+    int fd = wifi::open_kev_socket();
+    if (fd >= 0) set_inert_ctl(fd, false);
+    return host(fd);
+  }
+  // PF_ROUTE (AF_ROUTE): loopback-echoing routing socket for configd IPMonitor.
+  if (domain == 17) {
+    int fd = wifi::open_route_socket();
     if (fd >= 0) set_inert_ctl(fd, false);
     return host(fd);
   }
@@ -795,7 +803,10 @@ void resolve4_linux_dns(const char* name, size_t name_len, uint8_t* out, size_t 
 }
 }  // namespace
 
-void net_fd_closed(int fd) { set_inert_ctl(fd, false); }
+void net_fd_closed(int fd) {
+  set_inert_ctl(fd, false);
+  wifi::on_fd_closed(fd);
+}
 
 // The static NDK resolver cannot query this phone's DNS. Use Android's resolver
 // socket for AF_INET / SOCK_STREAM results, with the app's default network,
