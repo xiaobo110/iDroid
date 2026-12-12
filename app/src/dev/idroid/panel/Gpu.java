@@ -315,9 +315,9 @@ final class Gpu {
     private static List<String> options(Context c, File home) {
         List<String> o = new ArrayList<>();
         Collections.addAll(o, "--gpu", SOCKET);
-        File cameraProvider = new File(home, "root/System/Library/MediaCapture/ISP.mediacapture");
-        if (!cameraProvider.isFile())
-            Collections.addAll(o, "--gpu-not", "cameracaptured");
+        // Adreno refuses cameracaptured's ISP Metal pipelines (fragmentTransformYUV, StyleEngine::Apply,
+        // postDemosaicProcStage_dotFix, rwppCornerResponseShort), causing purple photos and crashes.
+        Collections.addAll(o, "--gpu-not", "cameracaptured");
         Collections.addAll(o, "--guest-env", "CA_DISABLE_PRECOMPILED_PIPELINES=1",
                 "--guest-env", "CA_DISABLE_COMPRESSED_CG_IMAGES=1",
                 "--guest-env", "RB_DISABLE_GPU=1",
