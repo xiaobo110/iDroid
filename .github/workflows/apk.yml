@@ -160,7 +160,7 @@ jobs:
 
       - name: APK
         run: |
-          if [ -z "${VERSION_NAME:-}" ] && ! git describe --tags --match 'v[0-9]*' >/dev/null 2>&1; then
+          if [ -z "${VERSION_NAME:-}" ] && [[ "$GITHUB_REF" != refs/tags/* ]]; then
             export VERSION_NAME="0.5.${{ github.run_number }}"
           fi
           scripts/build-apk.sh | tee build/apk.log
