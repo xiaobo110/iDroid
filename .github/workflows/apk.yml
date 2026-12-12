@@ -87,7 +87,7 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: ios-guest
-          path: .
+          path: build
 
       - uses: actions/cache@v6
         with:
