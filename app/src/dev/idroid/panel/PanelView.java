@@ -711,9 +711,12 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private void send(long nanos, int finger, int phase, float px, float py) {
         float x, y;
         synchronized (lock) {
-            x = (px - screen.left) / screen.width();
-            y = (py - screen.top) / screen.height();
+            float w = screen.width(), h = screen.height();
+            if (w <= 0f || h <= 0f) return;
+            x = (px - screen.left) / w;
+            y = (py - screen.top) / h;
         }
+        if (!Float.isFinite(x) || !Float.isFinite(y)) return;
         fingerX[finger] = Math.max(0f, Math.min(1f, x));
         fingerY[finger] = Math.max(0f, Math.min(1f, y));
         link.touch(nanos, finger, phase, fingerX[finger], fingerY[finger]);
@@ -895,7 +898,18 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
             return true;
         }
         switch (action) {
-            case MotionEvent.ACTION_DOWN:
+            case MotionEvent.ACTION_DOWN: {
+                for (int f = 0; f < MAX_FINGERS; f++) {
+                    if (pointerOfFinger[f] >= 0) {
+                        link.touch(timeOf(e), f, PanelLink.CANCEL, fingerX[f], fingerY[f]);
+                        pointerOfFinger[f] = -1;
+                    }
+                }
+                int i = e.getActionIndex();
+                int f = fingerOf(e.getPointerId(i), true);
+                if (f >= 0) send(timeOf(e), f, PanelLink.DOWN, e.getX(i), atRim(e.getY(i)));
+                break;
+            }
             case MotionEvent.ACTION_POINTER_DOWN: {
                 int i = e.getActionIndex();
                 int f = fingerOf(e.getPointerId(i), true);
