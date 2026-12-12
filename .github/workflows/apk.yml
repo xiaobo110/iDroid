@@ -1,15 +1,15 @@
-# Builds the Android app on ubuntu-24.04 with ikernel and fwprep built from source,
-# builds the iOS camera provider (ISP.mediacapture) on macos-15, and reuses the
-# prebuilt GPU host/Metal bundle and audio/dns/installer binaries from v0.5.
+# Builds all updated components from source across macos-15 (iOS guest binaries
+# and Metal bundle) and ubuntu-24.04 (reims-vgpu, gpu-host, ikernel, fwprep, APK),
+# reusing only the unchanged Turnip/adrenotools driver from v0.5.
 name: APK
 
 on:
   push:
     branches: [main, 'fix/**']
     tags: ['v*']
-    paths-ignore: ['site/**', '**/*.md', '.github/workflows/site.yml', '.github/workflows/issues.yml', '.github/workflows/pr-review.yml', '.github/ISSUE_TEMPLATE/**', '.github/scripts/**', '.github/prompts/**']
+    paths-ignore: ['site/**', '**/*.md', '.github/workflows/site.yml', '.github/workflows/issues.yml', '.github/workflows/pr-review.yml', '.github/workflows/docker.yml', '.github/ISSUE_TEMPLATE/**', '.github/scripts/**', '.github/prompts/**']
   pull_request:
-    paths-ignore: ['site/**', '**/*.md', '.github/workflows/site.yml', '.github/workflows/issues.yml', '.github/workflows/pr-review.yml', '.github/ISSUE_TEMPLATE/**', '.github/scripts/**', '.github/prompts/**']
+    paths-ignore: ['site/**', '**/*.md', '.github/workflows/site.yml', '.github/workflows/issues.yml', '.github/workflows/pr-review.yml', '.github/workflows/docker.yml', '.github/ISSUE_TEMPLATE/**', '.github/scripts/**', '.github/prompts/**']
   workflow_dispatch:
 
 concurrency:
@@ -21,28 +21,58 @@ permissions:
 
 env:
   NDK_VERSION: 29.0.14206865
+  RVG_COMMITTED_METALLIBS: 1
 
 jobs:
-  camera:
+  ios-guest:
     runs-on: macos-15
-    timeout-minutes: 15
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - name: Camera provider (iOS)
+
+      - uses: actions/cache@v6
+        id: bundle
+        with:
+          path: |
+            build/gpu/bundle/reims-graphics.bundle
+            build/gpu/bundle-watch/reims-graphics.bundle
+          key: bundle-${{ hashFiles('gpu/sources.lock', 'gpu/patches/**', 'gpu/bundle/**', 'gpu/env.sh', '.github/workflows/apk.yml') }}
+
+      - name: Camera, audio, installer and DNS bridge (iOS)
         run: |
           xcrun --sdk iphoneos --show-sdk-version
           scripts/build-camera.sh
+          scripts/build-audio.sh
+          scripts/build-installer.sh
+          scripts/build-dns.sh
           test -f build/camera/ISP.mediacapture
+          test -d build/guest-audio/iDroidAudio.driver
+          test -f build/guest-installer/idroid-installd
+          test -f build/guest-dns/idroid-dns
+
+      - name: Metal bundle (iOS / watchOS)
+        if: steps.bundle.outputs.cache-hit != 'true'
+        run: |
+          scripts/gpu-sources.sh
+          JOBS=$(sysctl -n hw.ncpu) scripts/build-gpu.sh bundle
+          test -d build/gpu/bundle/reims-graphics.bundle
+
       - uses: actions/upload-artifact@v7
         with:
-          name: guest-camera
-          path: build/camera/ISP.mediacapture
+          name: ios-guest
+          path: |
+            build/camera/ISP.mediacapture
+            build/guest-audio/iDroidAudio.driver
+            build/guest-installer/idroid-installd
+            build/guest-dns/idroid-dns
+            build/gpu/bundle/reims-graphics.bundle
+            build/gpu/bundle-watch/reims-graphics.bundle
           if-no-files-found: error
 
   build:
-    needs: camera
+    needs: ios-guest
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
         with:
@@ -79,48 +109,56 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: guest-camera
-          path: build/camera
+          name: ios-guest
+          path: .
 
-      - name: Prebuilt GPU and iOS guest binaries from v0.5
+      - uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            work/src/reims-vgpu
+            work/src/metal2vulkan
+          key: gpu2-linux-${{ hashFiles('gpu/sources.lock', 'gpu/patches/**') }}
+          restore-keys: gpu2-linux-
+
+      - name: GPU sources & Rust toolchain
         run: |
-          test -f build/camera/ISP.mediacapture
-          curl -fsSL -o /tmp/iDroid-v0.5.apk https://github.com/tiann/iDroid/releases/download/v0.5/iDroid-v0.5.apk
-          rm -rf /tmp/v05 && mkdir -p /tmp/v05
-          unzip -q /tmp/iDroid-v0.5.apk -d /tmp/v05
-
-          mkdir -p build/gpu/host/bin build/gpu/host/lib build/gpu/bundle build/guest-audio build/guest-installer build/guest-dns
-          cp /tmp/v05/lib/arm64-v8a/libgpuhost.so build/gpu/host/bin/gpu-host
-          cp /tmp/v05/lib/arm64-v8a/libreims_vgpu.so build/gpu/host/lib/libreims_vgpu.so
-          cp /tmp/v05/lib/arm64-v8a/libreims_vgpu_compile.so build/gpu/host/bin/reims-vgpu-compile
-          cp -R /tmp/v05/assets/gpu/reims-graphics.bundle build/gpu/bundle/reims-graphics.bundle
-          if [ -d /tmp/v05/assets/gpu-watch/reims-graphics.bundle ]; then
-            mkdir -p build/gpu/bundle-watch
-            cp -R /tmp/v05/assets/gpu-watch/reims-graphics.bundle build/gpu/bundle-watch/reims-graphics.bundle
+          IDX=work/src/reims-vgpu/.git/index
+          WAS=$(git -C work/src/reims-vgpu rev-parse -q --verify HEAD 2>/dev/null || true)
+          if [ -f "$IDX" ]; then touch -r "$IDX" "$RUNNER_TEMP/index-time"; fi
+          if scripts/gpu-sources.sh; then
+            if [ -f "$RUNNER_TEMP/index-time" ] && [ "$(git -C work/src/reims-vgpu rev-parse HEAD)" = "$WAS" ]; then
+              touch -r "$RUNNER_TEMP/index-time" "$IDX"
+            fi
+          else
+            find work/src/reims-vgpu work/src/metal2vulkan -mindepth 1 -maxdepth 1 ! -name target -exec rm -rf {} + 2>/dev/null || true
+            scripts/gpu-sources.sh
           fi
-          cp -R /tmp/v05/assets/audio/iDroidAudio.driver build/guest-audio/iDroidAudio.driver
-          cp /tmp/v05/assets/daemons/idroid-installd build/guest-installer/idroid-installd
-          cp /tmp/v05/assets/daemons/idroid-dns build/guest-dns/idroid-dns
+          cd work/src/reims-vgpu
+          rustup toolchain install
+          rustup target add aarch64-linux-android
 
-          if [ -f /tmp/v05/lib/arm64-v8a/libvulkan_freedreno.so ]; then
-            mkdir -p build/gpu/driver
-            for so in /tmp/v05/lib/arm64-v8a/*.so; do
-              base=$(basename "$so")
-              case "$base" in
-                libikernel.so|libidroidpanel.so|libidroidrelay.so|libfwprep.so|libgpuhost.so|libreims_vgpu.so|libreims_vgpu_compile.so) ;;
-                *) cp "$so" build/gpu/driver/ ;;
-              esac
-            done
-            : > build/gpu/driver/LICENSES.txt
-          fi
-
+      - name: GPU library and host
+        run: |
+          JOBS=$(nproc) scripts/build-gpu.sh lib host
           test -f build/gpu/host/bin/gpu-host
           test -f build/gpu/host/lib/libreims_vgpu.so
           test -f build/gpu/host/bin/reims-vgpu-compile
-          test -d build/gpu/bundle/reims-graphics.bundle
-          test -d build/guest-audio/iDroidAudio.driver
-          test -f build/guest-installer/idroid-installd
-          test -f build/guest-dns/idroid-dns
+
+      - name: Prebuilt Turnip driver from v0.5
+        run: |
+          curl -fsSL -o /tmp/iDroid-v0.5.apk https://github.com/tiann/iDroid/releases/download/v0.5/iDroid-v0.5.apk
+          rm -rf /tmp/v05 && mkdir -p /tmp/v05 build/gpu/driver
+          unzip -q /tmp/iDroid-v0.5.apk -d /tmp/v05
+          for so in /tmp/v05/lib/arm64-v8a/*.so; do
+            base=$(basename "$so")
+            case "$base" in
+              libikernel.so|libidroidpanel.so|libidroidrelay.so|libfwprep.so|libgpuhost.so|libreims_vgpu.so|libreims_vgpu_compile.so) ;;
+              *) cp "$so" build/gpu/driver/ ;;
+            esac
+          done
+          : > build/gpu/driver/LICENSES.txt
 
       - name: ikernel
         run: scripts/build.sh
@@ -164,7 +202,7 @@ jobs:
           TAG="v0.5.${{ github.run_number }}"
           gh release create "$TAG" out/*.apk out/*.sha256 \
             --title "iDroid $TAG (${{ env.NAME }})" \
-            --notes "Automated v0.5-based fixed-key build from commit $(git rev-parse --short HEAD) with upstream GPU/camera/sensor/installer improvements + Wi-Fi en0 bridge, UDP DNS fallback, and touch guards." \
+            --notes "Full-source v0.5+ fixed-key build from commit $(git rev-parse --short HEAD) (reims-vgpu, gpu-host, idroid-installd, audio, dns, camera, ikernel + Wi-Fi en0 bridge, UDP DNS fallback, touch guards)." \
             --latest --target "$GITHUB_SHA"
 
   release:
