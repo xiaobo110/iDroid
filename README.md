@@ -26,6 +26,18 @@ emulation and no hypervisor: a small program, `ikernel`, stands in for Apple's X
 > **Work in progress.** Expect rough edges and missing features. iDroid contains no Apple
 > software: the app downloads the firmware directly from Apple's servers onto your device.
 
+## 本分支更新说明（xiaobo110/iDroid）
+
+- **最新 APK 下载**：[xiaobo110/iDroid Releases](https://github.com/xiaobo110/iDroid/releases/latest)（固定签名构建，支持保留已解压 iOS 固件原地覆盖升级）
+- **同步上游最新主线（`v0.5+` / `78d374c`）**：
+  - 完整包含 v0.5 功能与修复（右边缘返回回主屏 `#281`、音频解码 `#491`、触感反馈 `#448/#497`、运动传感器 `#205`、Safari 黑白屏修复、`InstallActivity` 本地 `.ipa` 安装 `#558/#336`、安装时自动 ad-hoc 签名 `#543` 等）；
+  - 全量源码编译合入 v0.5 之后的上游修复（“照片”全尺寸查看黑屏 `#193`/`#556`、无 `nullDescriptor` 适配 `#541`、GPU 编译线程让步 `#617`、延迟计算管线创建 `#600`、最新相机修复 `#591` 等）。
+- **本分支定制修复**：
+  - **Wi-Fi `en0` 桥接（PR `#235`）**：向 iOS 暴露 `en0` Wi-Fi 接口与网络状态，修复部分 App 及系统服务无网络/显示未连接问题。
+  - **UDP DNS 兜底（`kernel/bsd_net.cpp`）**：当系统 `dnsproxyd` 未返回结果时，自动回退网关 / `223.5.5.5` / `8.8.8.8` 进行 UDP DNS 解析。
+  - **触屏稳定性防护（`PanelView.java`）**：增加 `NaN` / `screen <= 0` 坐标保护及 `ACTION_DOWN` 残留触点槽位清理，避免偶发触控失灵。
+  - **应用内更新与固定签名 CI（`UpdateCheck.java` / `.github/workflows/apk.yml`）**：更新检测指向 `xiaobo110/iDroid`，云端 Actions 使用固定 `ANDROID_KEYSTORE` 签名并自动发布 Release。
+
 ## Demo
 
 <p align="center">
