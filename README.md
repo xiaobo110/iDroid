@@ -26,6 +26,20 @@ emulation and no hypervisor: a small program, `ikernel`, stands in for Apple's X
 > **Work in progress.** Expect rough edges and missing features. iDroid contains no Apple
 > software: the app downloads the firmware directly from Apple's servers onto your device.
 
+## 本分支更新说明（xiaobo110/iDroid）
+
+- **最新 APK 下载**：[xiaobo110/iDroid Releases](https://github.com/xiaobo110/iDroid/releases/latest)（固定签名构建，支持保留已解压 iOS 固件原地覆盖升级）
+- **同步上游最新主线（`v0.7.1+` / `72f59f7`）**：
+  - 完整包含上游 `v0.6` / `v0.7` / `v0.7.1` 及最新主线全部优化：
+    - **网络与 DNS**：上游正式合入 `PF_ROUTE` / `NET_RT_IFLIST` / `IOKit en0`（`#458`）、`mDNSResponder` DNS 解析（`#701`）、`SO_NREAD`/`SO_NWRITE`/`NECP`（`#1362`）与语言地区同步（`#922`）；
+    - **相机与视频**：`RGB8_420_2P` 双平面纹理渲染（`#838`）、`10-bit HEVC` 与 Adreno 整数 YCbCr 绿道修复（`#1310`）、被拒管线缓存避免相机重试卡死（`#510`）、超广角支持（`#722`）；
+    - **高刷与性能（小米 15 / 骁龙 8 Elite 适配）**：原生刷新率设置（`Auto / 60 / 30 Hz`，`#1288`）、ADPF 性能提示与 P 核调度（`#513`/`#827`）、高刷拖拽与桌面渲染优化（`#1600`/`#1315`）、独立缩放与界面尺寸（`#634`/`#1388`）、`Turnip` 切换开关（`#832`）；
+    - **装包与兼容性**：`installd` 自动 Team+Keychain 签名（`#891`）、系统应用可卸载与重置入口（`#1530`/`#1493`）、`dispatch_once` 与信号量竞态修复（`#1334`/`#1584`）。
+- **本分支定制保留（小米 15 适配）**：
+  - **UDP DNS 兜底（`kernel/bsd_net.cpp`）**：当 `network-dns` 与 `/etc/resolv.conf` 均无可用服务器时，兜底回退 `223.5.5.5` / `8.8.8.8`。
+  - **触屏稳定性防护（`PanelView.java`）**：保留 `NaN` / `screen <= 0` 坐标保护及 `ACTION_DOWN` 残留触点槽位清理。
+  - **应用内更新与固定签名 CI（`UpdateCheck.java` / `.github/workflows/apk.yml`）**：更新检测指向 `xiaobo110/iDroid`，版本号与 Release 标签一致（`0.7.<run_number>`），使用固定 `ANDROID_KEYSTORE` 签名并自动发布 Release。
+
 ## Demo
 
 <p align="center">

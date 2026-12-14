@@ -31,7 +31,7 @@ import java.util.Locale;
  * browser: Android installs it over this one (same signing key).
  */
 final class UpdateCheck {
-    static final String REPO = "tiann/iDroid";
+    static final String REPO = "xiaobo110/iDroid";
     private static final String API = "https://api.github.com/repos/" + REPO + "/releases/latest";
     private static final String PREFS = "update", SKIPPED = "skipped", LATER = "later-version", LATER_UNTIL = "later-until";
     private static final long LATER_FOR = 24 * 3600 * 1000L;
