@@ -83,7 +83,9 @@ jobs:
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_NDK=$SDK/ndk/$NDK_VERSION" >> "$GITHUB_ENV"
           sudo apt-get update -q
-          sudo apt-get install -y -q ninja-build meson bison flex glslang-tools python3-mako python3-yaml python3-packaging
+          sudo apt-get install -y -q ninja-build bison flex glslang-tools python3-pip python3-mako python3-yaml python3-packaging
+          python3 -m pip install --user --break-system-packages 'meson>=1.7.0'
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
       - uses: actions/download-artifact@v8
         with:
