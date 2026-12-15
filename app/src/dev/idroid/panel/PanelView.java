@@ -1851,13 +1851,15 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         if (zoomButton != null && zoomTouch(e)) return true;
         trackScroll(e);
         switch (action) {
-            case MotionEvent.ACTION_DOWN: {
+            case MotionEvent.ACTION_DOWN:
                 for (int f = 0; f < MAX_FINGERS; f++) {
                     if (pointerOfFinger[f] >= 0) {
                         link.touch(timeOf(e), f, PanelLink.CANCEL, fingerX[f], fingerY[f], relativeTouch);
                         pointerOfFinger[f] = -1;
                     }
                 }
+                // fall through
+            case MotionEvent.ACTION_POINTER_DOWN: {
                 int i = e.getActionIndex();
                 if (!mac && isStylus(e, i)) {
                     int pid = e.getPointerId(i);
@@ -1872,7 +1874,6 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                 }
                 break;
             }
-            case MotionEvent.ACTION_POINTER_DOWN: {
             case MotionEvent.ACTION_MOVE:
                 // Every sample the system batched, so fast swipes keep their shape, each with
                 // its own time and in the order of those: they all arrive in one moment.
