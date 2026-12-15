@@ -26,6 +26,16 @@ emulation and no hypervisor: a small program, `ikernel`, stands in for Apple's X
 > **Work in progress.** Expect rough edges and missing features. iDroid contains no Apple
 > software: the app downloads the firmware directly from Apple's servers onto your device.
 
+## 本分支更新说明（xiaobo110/iDroid）
+
+- **最新 APK 下载**：[xiaobo110/iDroid Releases](https://github.com/xiaobo110/iDroid/releases/latest)（固定签名构建，支持保留原有固件直接覆盖更新）
+- **同步上游最新主线（`v0.8+`）**：
+  - **相机与图形**：升级 `metal2vulkan` 底层并优化纹理/表面锁同步，修复高刷拖拽、P3 色域壁纸预览、连续拍照与超广角变焦，减少后台内存压力与 GPU 阻塞。
+  - **网络、定位与兼容**：合入官方 Wi-Fi 接口、定位服务、`mDNSResponder` DNS 解析与 `Apple Account / iCloud / Find My / 图书 / 钱包与屏幕使用时间` 按需服务恢复，修复线程/信号量与 Safari 下载导入问题。
+  - **高刷与体验**：支持 `Auto / 60 / 30 Hz` 刷新率切换、后台 QoS 调度、音量/蓝牙输出选择、悬浮快捷操作与独立界面缩放。
+- **保留小米 15 与本地定制**：
+  - 保留 `PanelView.java` 触屏防异常与 `ACTION_DOWN` 残留触点清理、`223.5.5.5` / `8.8.8.8` UDP DNS 兜底、应用内更新指向 `xiaobo110/iDroid`，以及固定签名与匹配版本号的云端全量构建。
+
 ## Demo
 
 <p align="center">
