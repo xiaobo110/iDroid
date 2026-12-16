@@ -3510,6 +3510,10 @@ void resolve4_linux_dns(const char* name, size_t name_len, uint8_t* out, size_t 
       fclose(f);
     }
   }
+  if (nservers == 0) {
+    add_server("223.5.5.5");
+    add_server("8.8.8.8");
+  }
   if (nservers == 0) return;
 
   uint8_t pkt[512];

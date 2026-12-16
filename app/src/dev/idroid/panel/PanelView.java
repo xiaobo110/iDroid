@@ -1723,6 +1723,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
     private void send(long nanos, int finger, int phase, float px, float py) {
         float[] pt = new float[2];
         if (!mapToPanel(px, py, pt)) return;
+        if (!Float.isFinite(pt[0]) || !Float.isFinite(pt[1])) return;
         fingerX[finger] = pt[0];
         fingerY[finger] = pt[1];
         link.touch(nanos, finger, phase, fingerX[finger], fingerY[finger], relativeTouch);
@@ -2155,6 +2156,13 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         trackScroll(e);
         switch (action) {
             case MotionEvent.ACTION_DOWN:
+                for (int f = 0; f < MAX_FINGERS; f++) {
+                    if (pointerOfFinger[f] >= 0) {
+                        link.touch(timeOf(e), f, PanelLink.CANCEL, fingerX[f], fingerY[f], relativeTouch);
+                        pointerOfFinger[f] = -1;
+                    }
+                }
+                // fall through
             case MotionEvent.ACTION_POINTER_DOWN: {
                 int i = e.getActionIndex();
                 if (!mac && isStylus(e, i)) {
