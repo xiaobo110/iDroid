@@ -138,7 +138,7 @@ final class WifiLink {
                     if (sessionGen == gen) defaultCallback = dcb;
                     else cm.unregisterNetworkCallback(dcb);
                 }
-            } catch (SecurityException | RuntimeException ignored) {
+            } catch (RuntimeException ignored) {
             }
 
             // Seed initial snapshot from the current active network if it is non-VPN Wi-Fi.
@@ -160,25 +160,6 @@ final class WifiLink {
                     }
                 }
             } catch (SecurityException ignored) {
-            }
-
-            ConnectivityManager.NetworkCallback dcb = new ConnectivityManager.NetworkCallback() {
-                @Override
-                public void onAvailable(Network network) { publishIfStarted(); }
-                @Override
-                public void onCapabilitiesChanged(Network network, NetworkCapabilities nc) { publishIfStarted(); }
-                @Override
-                public void onLinkPropertiesChanged(Network network, LinkProperties lp) { publishIfStarted(); }
-                @Override
-                public void onLost(Network network) { publishIfStarted(); }
-            };
-            try {
-                cm.registerDefaultNetworkCallback(dcb);
-                synchronized (lock) {
-                    if (sessionGen == gen) defaultCallback = dcb;
-                    else cm.unregisterNetworkCallback(dcb);
-                }
-            } catch (SecurityException | RuntimeException ignored) {
             }
         }
 
@@ -350,25 +331,6 @@ final class WifiLink {
                 fetchedProps = cm.getLinkProperties(network);
             } catch (SecurityException ignored) {
             }
-
-            ConnectivityManager.NetworkCallback dcb = new ConnectivityManager.NetworkCallback() {
-                @Override
-                public void onAvailable(Network network) { publishIfStarted(); }
-                @Override
-                public void onCapabilitiesChanged(Network network, NetworkCapabilities nc) { publishIfStarted(); }
-                @Override
-                public void onLinkPropertiesChanged(Network network, LinkProperties lp) { publishIfStarted(); }
-                @Override
-                public void onLost(Network network) { publishIfStarted(); }
-            };
-            try {
-                cm.registerDefaultNetworkCallback(dcb);
-                synchronized (lock) {
-                    if (sessionGen == gen) defaultCallback = dcb;
-                    else cm.unregisterNetworkCallback(dcb);
-                }
-            } catch (SecurityException | RuntimeException ignored) {
-            }
         }
         synchronized (lock) {
             if (!started) return;
@@ -393,25 +355,6 @@ final class WifiLink {
             try {
                 fetchedCaps = cm.getNetworkCapabilities(network);
             } catch (SecurityException ignored) {
-            }
-
-            ConnectivityManager.NetworkCallback dcb = new ConnectivityManager.NetworkCallback() {
-                @Override
-                public void onAvailable(Network network) { publishIfStarted(); }
-                @Override
-                public void onCapabilitiesChanged(Network network, NetworkCapabilities nc) { publishIfStarted(); }
-                @Override
-                public void onLinkPropertiesChanged(Network network, LinkProperties lp) { publishIfStarted(); }
-                @Override
-                public void onLost(Network network) { publishIfStarted(); }
-            };
-            try {
-                cm.registerDefaultNetworkCallback(dcb);
-                synchronized (lock) {
-                    if (sessionGen == gen) defaultCallback = dcb;
-                    else cm.unregisterNetworkCallback(dcb);
-                }
-            } catch (SecurityException | RuntimeException ignored) {
             }
         }
         synchronized (lock) {
@@ -472,25 +415,6 @@ final class WifiLink {
                 return wm.getConnectionInfo();
             } catch (SecurityException ignored) {
             }
-
-            ConnectivityManager.NetworkCallback dcb = new ConnectivityManager.NetworkCallback() {
-                @Override
-                public void onAvailable(Network network) { publishIfStarted(); }
-                @Override
-                public void onCapabilitiesChanged(Network network, NetworkCapabilities nc) { publishIfStarted(); }
-                @Override
-                public void onLinkPropertiesChanged(Network network, LinkProperties lp) { publishIfStarted(); }
-                @Override
-                public void onLost(Network network) { publishIfStarted(); }
-            };
-            try {
-                cm.registerDefaultNetworkCallback(dcb);
-                synchronized (lock) {
-                    if (sessionGen == gen) defaultCallback = dcb;
-                    else cm.unregisterNetworkCallback(dcb);
-                }
-            } catch (SecurityException | RuntimeException ignored) {
-            }
         }
         return null;
     }
@@ -527,50 +451,12 @@ final class WifiLink {
                 powered = wm.isWifiEnabled();
             } catch (SecurityException ignored) {
             }
-
-            ConnectivityManager.NetworkCallback dcb = new ConnectivityManager.NetworkCallback() {
-                @Override
-                public void onAvailable(Network network) { publishIfStarted(); }
-                @Override
-                public void onCapabilitiesChanged(Network network, NetworkCapabilities nc) { publishIfStarted(); }
-                @Override
-                public void onLinkPropertiesChanged(Network network, LinkProperties lp) { publishIfStarted(); }
-                @Override
-                public void onLost(Network network) { publishIfStarted(); }
-            };
-            try {
-                cm.registerDefaultNetworkCallback(dcb);
-                synchronized (lock) {
-                    if (sessionGen == gen) defaultCallback = dcb;
-                    else cm.unregisterNetworkCallback(dcb);
-                }
-            } catch (SecurityException | RuntimeException ignored) {
-            }
         }
         Network active = null;
         if (cm != null) {
             try {
                 active = cm.getActiveNetwork();
             } catch (SecurityException ignored) {
-            }
-
-            ConnectivityManager.NetworkCallback dcb = new ConnectivityManager.NetworkCallback() {
-                @Override
-                public void onAvailable(Network network) { publishIfStarted(); }
-                @Override
-                public void onCapabilitiesChanged(Network network, NetworkCapabilities nc) { publishIfStarted(); }
-                @Override
-                public void onLinkPropertiesChanged(Network network, LinkProperties lp) { publishIfStarted(); }
-                @Override
-                public void onLost(Network network) { publishIfStarted(); }
-            };
-            try {
-                cm.registerDefaultNetworkCallback(dcb);
-                synchronized (lock) {
-                    if (sessionGen == gen) defaultCallback = dcb;
-                    else cm.unregisterNetworkCallback(dcb);
-                }
-            } catch (SecurityException | RuntimeException ignored) {
             }
         }
         NetworkCapabilities caps = null;
