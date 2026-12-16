@@ -68,6 +68,7 @@ final class WifiLink {
     private int sessionGen;
     private Thread worker;
     private ConnectivityManager.NetworkCallback networkCallback;
+    private ConnectivityManager.NetworkCallback defaultCallback;
     private BroadcastReceiver receiver;
 
     private WifiLink(Context c) {
@@ -121,6 +122,25 @@ final class WifiLink {
             } catch (SecurityException ignored) {
             }
 
+            ConnectivityManager.NetworkCallback dcb = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(Network network) { publishIfStarted(); }
+                @Override
+                public void onCapabilitiesChanged(Network network, NetworkCapabilities nc) { publishIfStarted(); }
+                @Override
+                public void onLinkPropertiesChanged(Network network, LinkProperties lp) { publishIfStarted(); }
+                @Override
+                public void onLost(Network network) { publishIfStarted(); }
+            };
+            try {
+                cm.registerDefaultNetworkCallback(dcb);
+                synchronized (lock) {
+                    if (sessionGen == gen) defaultCallback = dcb;
+                    else cm.unregisterNetworkCallback(dcb);
+                }
+            } catch (SecurityException | RuntimeException ignored) {
+            }
+
             // Seed initial snapshot from the current active network if it is non-VPN Wi-Fi.
             try {
                 Network cur = cm.getActiveNetwork();
@@ -140,6 +160,25 @@ final class WifiLink {
                     }
                 }
             } catch (SecurityException ignored) {
+            }
+
+            ConnectivityManager.NetworkCallback dcb = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(Network network) { publishIfStarted(); }
+                @Override
+                public void onCapabilitiesChanged(Network network, NetworkCapabilities nc) { publishIfStarted(); }
+                @Override
+                public void onLinkPropertiesChanged(Network network, LinkProperties lp) { publishIfStarted(); }
+                @Override
+                public void onLost(Network network) { publishIfStarted(); }
+            };
+            try {
+                cm.registerDefaultNetworkCallback(dcb);
+                synchronized (lock) {
+                    if (sessionGen == gen) defaultCallback = dcb;
+                    else cm.unregisterNetworkCallback(dcb);
+                }
+            } catch (SecurityException | RuntimeException ignored) {
             }
         }
 
@@ -177,7 +216,7 @@ final class WifiLink {
     }
 
     private void shutdown() {
-        ConnectivityManager.NetworkCallback cb;
+        ConnectivityManager.NetworkCallback cb, dcb;
         BroadcastReceiver r;
         LocalSocket s;
         Thread t;
@@ -189,6 +228,8 @@ final class WifiLink {
             wifiNetworks.clear();
             cb = networkCallback;
             networkCallback = null;
+            dcb = defaultCallback;
+            defaultCallback = null;
             r = receiver;
             receiver = null;
             s = socket;
@@ -197,12 +238,20 @@ final class WifiLink {
             worker = null;
             lock.notifyAll();
         }
-        if (cb != null) {
+        if (cb != null || dcb != null) {
             ConnectivityManager cm = app.getSystemService(ConnectivityManager.class);
             if (cm != null) {
-                try {
-                    cm.unregisterNetworkCallback(cb);
-                } catch (IllegalArgumentException ignored) {
+                if (cb != null) {
+                    try {
+                        cm.unregisterNetworkCallback(cb);
+                    } catch (IllegalArgumentException ignored) {
+                    }
+                }
+                if (dcb != null) {
+                    try {
+                        cm.unregisterNetworkCallback(dcb);
+                    } catch (IllegalArgumentException ignored) {
+                    }
                 }
             }
         }
@@ -301,6 +350,25 @@ final class WifiLink {
                 fetchedProps = cm.getLinkProperties(network);
             } catch (SecurityException ignored) {
             }
+
+            ConnectivityManager.NetworkCallback dcb = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(Network network) { publishIfStarted(); }
+                @Override
+                public void onCapabilitiesChanged(Network network, NetworkCapabilities nc) { publishIfStarted(); }
+                @Override
+                public void onLinkPropertiesChanged(Network network, LinkProperties lp) { publishIfStarted(); }
+                @Override
+                public void onLost(Network network) { publishIfStarted(); }
+            };
+            try {
+                cm.registerDefaultNetworkCallback(dcb);
+                synchronized (lock) {
+                    if (sessionGen == gen) defaultCallback = dcb;
+                    else cm.unregisterNetworkCallback(dcb);
+                }
+            } catch (SecurityException | RuntimeException ignored) {
+            }
         }
         synchronized (lock) {
             if (!started) return;
@@ -325,6 +393,25 @@ final class WifiLink {
             try {
                 fetchedCaps = cm.getNetworkCapabilities(network);
             } catch (SecurityException ignored) {
+            }
+
+            ConnectivityManager.NetworkCallback dcb = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(Network network) { publishIfStarted(); }
+                @Override
+                public void onCapabilitiesChanged(Network network, NetworkCapabilities nc) { publishIfStarted(); }
+                @Override
+                public void onLinkPropertiesChanged(Network network, LinkProperties lp) { publishIfStarted(); }
+                @Override
+                public void onLost(Network network) { publishIfStarted(); }
+            };
+            try {
+                cm.registerDefaultNetworkCallback(dcb);
+                synchronized (lock) {
+                    if (sessionGen == gen) defaultCallback = dcb;
+                    else cm.unregisterNetworkCallback(dcb);
+                }
+            } catch (SecurityException | RuntimeException ignored) {
             }
         }
         synchronized (lock) {
@@ -385,6 +472,25 @@ final class WifiLink {
                 return wm.getConnectionInfo();
             } catch (SecurityException ignored) {
             }
+
+            ConnectivityManager.NetworkCallback dcb = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(Network network) { publishIfStarted(); }
+                @Override
+                public void onCapabilitiesChanged(Network network, NetworkCapabilities nc) { publishIfStarted(); }
+                @Override
+                public void onLinkPropertiesChanged(Network network, LinkProperties lp) { publishIfStarted(); }
+                @Override
+                public void onLost(Network network) { publishIfStarted(); }
+            };
+            try {
+                cm.registerDefaultNetworkCallback(dcb);
+                synchronized (lock) {
+                    if (sessionGen == gen) defaultCallback = dcb;
+                    else cm.unregisterNetworkCallback(dcb);
+                }
+            } catch (SecurityException | RuntimeException ignored) {
+            }
         }
         return null;
     }
@@ -421,12 +527,50 @@ final class WifiLink {
                 powered = wm.isWifiEnabled();
             } catch (SecurityException ignored) {
             }
+
+            ConnectivityManager.NetworkCallback dcb = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(Network network) { publishIfStarted(); }
+                @Override
+                public void onCapabilitiesChanged(Network network, NetworkCapabilities nc) { publishIfStarted(); }
+                @Override
+                public void onLinkPropertiesChanged(Network network, LinkProperties lp) { publishIfStarted(); }
+                @Override
+                public void onLost(Network network) { publishIfStarted(); }
+            };
+            try {
+                cm.registerDefaultNetworkCallback(dcb);
+                synchronized (lock) {
+                    if (sessionGen == gen) defaultCallback = dcb;
+                    else cm.unregisterNetworkCallback(dcb);
+                }
+            } catch (SecurityException | RuntimeException ignored) {
+            }
         }
         Network active = null;
         if (cm != null) {
             try {
                 active = cm.getActiveNetwork();
             } catch (SecurityException ignored) {
+            }
+
+            ConnectivityManager.NetworkCallback dcb = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(Network network) { publishIfStarted(); }
+                @Override
+                public void onCapabilitiesChanged(Network network, NetworkCapabilities nc) { publishIfStarted(); }
+                @Override
+                public void onLinkPropertiesChanged(Network network, LinkProperties lp) { publishIfStarted(); }
+                @Override
+                public void onLost(Network network) { publishIfStarted(); }
+            };
+            try {
+                cm.registerDefaultNetworkCallback(dcb);
+                synchronized (lock) {
+                    if (sessionGen == gen) defaultCallback = dcb;
+                    else cm.unregisterNetworkCallback(dcb);
+                }
+            } catch (SecurityException | RuntimeException ignored) {
             }
         }
         NetworkCapabilities caps = null;
@@ -439,7 +583,18 @@ final class WifiLink {
                 props = chosen.props;
             }
         }
-        boolean associated = caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+        if (caps == null && active != null && cm != null) {
+            try {
+                NetworkCapabilities activeCaps = cm.getNetworkCapabilities(active);
+                if (activeCaps != null && activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                    caps = activeCaps;
+                    props = cm.getLinkProperties(active);
+                }
+            } catch (SecurityException ignored) {
+            }
+        }
+        boolean associated = caps != null && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                || caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET));
         if (associated) powered = true;
 
         int rssi = -52;
