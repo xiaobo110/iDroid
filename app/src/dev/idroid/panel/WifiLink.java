@@ -486,7 +486,7 @@ final class WifiLink {
         int rssi = -52;
         int freq = 5180;
         int speed = 866;
-        byte security = SEC_UNKNOWN;
+        byte security = associated ? SEC_WPA2_PSK : SEC_UNKNOWN;
         byte[] ssidBytes = FALLBACK_SSID;
         byte[] bssidBytes = FALLBACK_BSSID;
 

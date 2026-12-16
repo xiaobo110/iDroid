@@ -2405,6 +2405,12 @@ Sys accept_socket(int fd, uint64_t dst, uint64_t len) {
 
 Sys connect_socket(int fd, Address& dst) {
   Sys result = host(connect(fd, dst.ptr(), dst.len));
+  if (result.err && result.err != d::EINPROGRESS_) {
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 10) {
+      ILOG(kMissing, "net: connect family=%d err=%d (%s)", dst.storage.ss_family, result.err, g_exe_path);
+    }
+  }
   if (!result.err || result.err == d::EINPROGRESS_) kevent::socket_connecting(fd);
   else kevent::socket_ready(fd);
   return result;
@@ -3862,11 +3868,14 @@ Sys resolve4(const uint64_t* a) {
   sockaddr_un server{AF_UNIX, "/dev/socket/dnsproxyd"};
   char query[320];
   int n = snprintf(query, sizeof query, "getaddrinfo %.*s ^ 0 2 1 6 0", int(a[5]), name) + 1;
-  char status[4];
+  char status[4] = {};
   bool used_android_dns = false;
+  int conn_err = 0;
+  ssize_t status_r = -1;
   if (connect(fd, reinterpret_cast<sockaddr*>(&server), sizeof server) == 0) {
     used_android_dns = true;
-    if (send(fd, query, n, MSG_NOSIGNAL) == n && recv(fd, status, 4, MSG_WAITALL) == 4 &&
+    if (send(fd, query, n, MSG_NOSIGNAL) == n &&
+        (status_r = recv(fd, status, 4, MSG_WAITALL)) == 4 &&
         !memcmp(status, "222", 4)) {
       // Presence, flags, family, type, protocol and address length are big-endian.
       // The sockaddr itself is native. No canonical name was requested.
@@ -3881,13 +3890,23 @@ Sys resolve4(const uint64_t* a) {
         *len += 4;
       }
     }
+  } else {
+    conn_err = errno;
   }
   close(fd);
-  // Only an unreachable resolver socket falls back: a connected dnsproxyd that
-  // answers nothing (a negative answer, or strict Private DNS refusing plain
-  // queries) is Android's answer to respect, not a cue to retry over UDP.
-  if (!used_android_dns) {
+  const size_t android_len = *len;
+  if (*len == 0) {
     resolve4_linux_dns(name, a[5], gp<uint8_t>(a[2]), cap, len);
+  }
+  {
+    static std::atomic<int> dns_logged{0};
+    if (dns_logged.fetch_add(1) < 10) {
+      ILOG(kMissing, "net: resolve4(%.*s) android=%d conn_err=%d status_r=%zd status=%02x%02x%02x%02x len=%zu->%zu",
+           int(a[5]), name, used_android_dns ? 1 : 0, conn_err, status_r,
+           static_cast<unsigned char>(status[0]), static_cast<unsigned char>(status[1]),
+           static_cast<unsigned char>(status[2]), static_cast<unsigned char>(status[3]),
+           android_len, *len);
+    }
   }
   return Sys::ok();
 }
