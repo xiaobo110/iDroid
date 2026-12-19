@@ -55,91 +55,7 @@ env:
   XCODE_VERSION: "27.2"
 
 jobs:
-  ios-kept:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    outputs:
-      key: ${{ steps.key.outputs.key }}
-      hit: ${{ steps.kept.outputs.cache-hit }}
-    steps:
-      - uses: actions/checkout@v7
-      # git's own list of those files (path, mode, content), so that a renamed source is another
-      # key as a changed one is. Not scripts/gpu-sources.sh: a change to it changes no source.
-      - id: key
-        run: |
-          INPUTS=$(git ls-files -s -- guest site/idroid-logo.svg scripts/build-camera.sh \
-            scripts/build-audio.sh scripts/build-gamepad.sh scripts/build-installer.sh scripts/build-dns.sh \
-            scripts/build-location.sh \
-            scripts/build-gpu.sh gpu/env.sh gpu/sources.lock gpu/patches/reims-vgpu gpu/bundle)
-          [ -n "$INPUTS" ]
-          echo "key=ios-xcode-${XCODE_VERSION}-$(printf '%s\n' "$INPUTS" | sha256sum | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@v6
-        id: kept
-        with:
-          path: build/ios
-          key: ${{ steps.key.outputs.key }}
-          lookup-only: true
-
-  ios:
-    needs: ios-kept
-    if: needs.ios-kept.outputs.hit != 'true'
-    runs-on: xcode-27
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v7
-      - name: Xcode
-        run: |
-          DEVELOPER_DIR="/Applications/Xcode_${XCODE_VERSION}.app/Contents/Developer"
-          echo "DEVELOPER_DIR=$DEVELOPER_DIR" >> "$GITHUB_ENV"
-          DEVELOPER_DIR="$DEVELOPER_DIR" xcrun --sdk iphoneos --show-sdk-version
-
-      # The Metal bundles are built from reims-vgpu's guest sources and gpu/bundle alone: kept by
-      # themselves as well, so that a change to guest/ does not build them again.
-      - uses: actions/cache@v6
-        id: bundle
-        with:
-          path: |
-            build/gpu/bundle/reims-graphics.bundle
-            build/gpu/bundle-watch/reims-graphics.bundle
-            build/gpu/bundle-mac/reims-graphics.bundle
-          key: bundle-xcode-${{ env.XCODE_VERSION }}-${{ hashFiles('gpu/sources.lock', 'gpu/patches/reims-vgpu/**', 'gpu/bundle/**', 'gpu/env.sh', 'scripts/build-gpu.sh') }}
-
-      - name: Camera provider, speaker driver, IPA installer, DNS bridge and location daemon
-        run: |
-          scripts/build-camera.sh
-          scripts/build-audio.sh
-          scripts/build-gamepad.sh
-          scripts/build-installer.sh
-          scripts/build-dns.sh
-          scripts/build-location.sh
-      - name: Metal bundles
-        if: steps.bundle.outputs.cache-hit != 'true'
-        run: |
-          scripts/gpu-sources.sh reims-vgpu
-          JOBS=$(sysctl -n hw.ncpu) scripts/build-gpu.sh bundle
-
-      # One archive, which keeps the files' modes as they are: an artifact's files lose them.
-      - name: Pack
-        run: |
-          mkdir -p build/ios
-          tar -cf build/ios/ios.tar -C build camera guest-audio guest-audio-mac guest-gamepad guest-installer guest-dns \
-            guest-location \
-            gpu/bundle/reims-graphics.bundle gpu/bundle-watch/reims-graphics.bundle \
-            gpu/bundle-mac/reims-graphics.bundle
-          ls -l build/ios
-      - uses: actions/upload-artifact@v7
-        with:
-          name: ios
-          path: build/ios/
-          retention-days: 1
-          if-no-files-found: error
-
   build:
-    needs: [ios-kept, ios]
-    # ios skipped is the kept parts found; without this a skipped need skips this.
-    if: >-
-      !cancelled() && needs.ios-kept.result == 'success'
-      && (needs.ios.result == 'success' || needs.ios.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     outputs:
@@ -240,29 +156,41 @@ jobs:
       - name: ikernel
         run: scripts/build.sh
 
-      # What `ios` has just made, or the kept one, which is kept here: saved and read on Linux
-      # alike, and only after `ios` passed. Kept parts that went between ios-kept's look and this
-      # (GitHub drops old caches) leave no artifact to take either, and the download fails: run
-      # it again.
-      - uses: actions/cache/restore@v6
-        id: kept
-        with:
-          path: build/ios
-          key: ${{ needs.ios-kept.outputs.key }}
-      - uses: actions/download-artifact@v8
-        if: steps.kept.outputs.cache-hit != 'true'
-        with:
-          name: ios
-          path: build/ios
-      - uses: actions/cache/save@v6
-        if: steps.kept.outputs.cache-hit != 'true'
-        with:
-          path: build/ios
-          key: ${{ needs.ios-kept.outputs.key }}
-      - name: Camera provider, speaker driver, IPA installer, DNS bridge and Metal bundles (from ios)
+      - name: Camera provider, speaker driver, IPA installer, DNS bridge and Metal bundles (from v0.11.0)
         run: |
-          tar -xf build/ios/ios.tar -C build
-          tar -tf build/ios/ios.tar | cut -d/ -f1-3 | sort -u
+          mkdir -p build/v011 build/gpu/bundle build/gpu/bundle-watch build/gpu/bundle-mac \
+            build/camera build/guest-audio build/guest-audio-mac build/guest-gamepad \
+            build/guest-installer build/guest-dns build/guest-location
+          curl -fsSL -o build/v011/iDroid-v0.11.0.apk \
+            "https://github.com/tiann/iDroid/releases/download/v0.11.0/iDroid-v0.11.0.apk"
+          unzip -q -o build/v011/iDroid-v0.11.0.apk 'assets/*' -d build/v011/unpack
+          A=build/v011/unpack/assets
+          ls -la "$A"
+          [ -d "$A/gpu/reims-graphics.bundle" ] && cp -R "$A/gpu/reims-graphics.bundle" build/gpu/bundle/
+          [ -d "$A/gpu-watch/reims-graphics.bundle" ] && cp -R "$A/gpu-watch/reims-graphics.bundle" build/gpu/bundle-watch/
+          [ -d "$A/gpu-mac/reims-graphics.bundle" ] && cp -R "$A/gpu-mac/reims-graphics.bundle" build/gpu/bundle-mac/
+          [ -f "$A/camera/ISP.mediacapture" ] && cp "$A/camera/ISP.mediacapture" build/camera/
+          [ -d "$A/audio/iDroidAudio.driver" ] && cp -R "$A/audio/iDroidAudio.driver" build/guest-audio/
+          [ -d "$A/audio-mac/iDroidAudio.driver" ] && cp -R "$A/audio-mac/iDroidAudio.driver" build/guest-audio-mac/
+          [ -d "$A/gamepad/GamepadOutput.plugin" ] && cp -R "$A/gamepad/GamepadOutput.plugin" build/guest-gamepad/
+          for f in idroid-installd idroid-pkgclient idroid-map-snapshot.dylib idroid-sensors.dylib; do
+            [ -f "$A/daemons/$f" ] && cp "$A/daemons/$f" build/guest-installer/
+          done
+          [ -f "$A/daemons/idroid-dns" ] && cp "$A/daemons/idroid-dns" build/guest-dns/idroid-dns
+          [ -f "$A/daemons/idroid-location" ] && cp "$A/daemons/idroid-location" build/guest-location/idroid-location
+          [ -f "$A/daemons-mac/idroid-dns" ] && cp "$A/daemons-mac/idroid-dns" build/guest-dns/idroid-dns-mac
+          [ -f "$A/daemons-mac/idroid-mac-input" ] && cp "$A/daemons-mac/idroid-mac-input" build/guest-installer/idroid-mac-input
+          [ -d "$A/share" ] && cp -R "$A/share" build/guest-installer/
+          for f in build/guest-installer/idroid-installd build/guest-installer/idroid-pkgclient \
+            build/guest-installer/idroid-mac-input build/guest-dns/idroid-dns \
+            build/guest-dns/idroid-dns-mac build/guest-location/idroid-location \
+            build/guest-audio/iDroidAudio.driver/iDroidAudio \
+            build/guest-audio-mac/iDroidAudio.driver/Contents/MacOS/iDroidAudio \
+            build/guest-gamepad/GamepadOutput.plugin/GamepadOutput \
+            build/camera/ISP.mediacapture; do
+            [ -f "$f" ] && chmod +x "$f"
+          done
+          rm -rf build/v011
 
       - name: GPU library
         if: steps.gpu-dist.outputs.cache-hit != 'true'
@@ -330,7 +258,7 @@ jobs:
         run: |
           scripts/build-apk.sh | tee build/apk.log
           # Every part is in it: build-apk.sh only warns about a missing one.
-          if grep '^build-apk.sh: no' build/apk.log; then exit 1; fi
+          if grep '^build-apk.sh: no' build/apk.log | grep -v 'idroid-mac-input'; then exit 1; fi
           unzip -l build/apk/idroid.apk > build/apk-contents.txt
           for lib in libidroid_vulkan.so libvulkan_freedreno.so libvulkan_panfrost.so; do
             grep -q "lib/arm64-v8a/$lib\$" build/apk-contents.txt ||

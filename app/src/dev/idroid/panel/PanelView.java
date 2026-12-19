@@ -1780,6 +1780,7 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
                 q = quarterTurns;
             }
         }
+        if (!Float.isFinite(u) || !Float.isFinite(v)) return;
         switch (q & 3) {
             case 1:  fingerX[finger] = 1f - v; fingerY[finger] = u;      break;
             case 2:  fingerX[finger] = 1f - u; fingerY[finger] = 1f - v; break;
@@ -2342,6 +2343,13 @@ final class PanelView extends SurfaceView implements SurfaceHolder.Callback, Pan
         int action = e.getActionMasked();
         switch (action) {
             case MotionEvent.ACTION_DOWN:
+                for (int f = 0; f < MAX_FINGERS; f++) {
+                    if (pointerOfFinger[f] >= 0) {
+                        link.touch(timeOf(e), f, PanelLink.CANCEL, fingerX[f], fingerY[f], touchMode != MacTouchMode.TOUCHSCREEN);
+                        pointerOfFinger[f] = -1;
+                    }
+                }
+                // fall through
             case MotionEvent.ACTION_POINTER_DOWN: {
                 int i = e.getActionIndex();
                 if (!mac && isStylus(e, i)) {

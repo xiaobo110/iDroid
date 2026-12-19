@@ -89,6 +89,7 @@ final class WifiLink {
     private int pokeGen;
     private Thread worker;
     private ConnectivityManager.NetworkCallback networkCallback;
+    private ConnectivityManager.NetworkCallback defaultCallback;
     private BroadcastReceiver receiver;
 
     private WifiLink(Context c) {
@@ -160,6 +161,25 @@ final class WifiLink {
             } catch (SecurityException ignored) {
             }
 
+            ConnectivityManager.NetworkCallback dcb = new ConnectivityManager.NetworkCallback() {
+                @Override
+                public void onAvailable(Network network) { publishIfStarted(); }
+                @Override
+                public void onCapabilitiesChanged(Network network, NetworkCapabilities nc) { publishIfStarted(); }
+                @Override
+                public void onLinkPropertiesChanged(Network network, LinkProperties lp) { publishIfStarted(); }
+                @Override
+                public void onLost(Network network) { publishIfStarted(); }
+            };
+            try {
+                cm.registerDefaultNetworkCallback(dcb);
+                synchronized (lock) {
+                    if (sessionGen == gen) defaultCallback = dcb;
+                    else cm.unregisterNetworkCallback(dcb);
+                }
+            } catch (RuntimeException ignored) {
+            }
+
             // Seed initial snapshot from the current active network if it is non-VPN Wi-Fi.
             try {
                 Network cur = cm.getActiveNetwork();
@@ -225,6 +245,7 @@ final class WifiLink {
 
     private void shutdown() {
         ConnectivityManager.NetworkCallback cb;
+        ConnectivityManager.NetworkCallback dcb;
         BroadcastReceiver r;
         LocalSocket s;
         Thread t;
@@ -237,6 +258,8 @@ final class WifiLink {
             wifiNetworks.clear();
             cb = networkCallback;
             networkCallback = null;
+            dcb = defaultCallback;
+            defaultCallback = null;
             r = receiver;
             receiver = null;
             s = socket;
@@ -249,6 +272,12 @@ final class WifiLink {
         if (cm != null && cb != null) {
             try {
                 cm.unregisterNetworkCallback(cb);
+            } catch (IllegalArgumentException ignored) {
+            }
+        }
+        if (cm != null && dcb != null) {
+            try {
+                cm.unregisterNetworkCallback(dcb);
             } catch (IllegalArgumentException ignored) {
             }
         }
@@ -499,13 +528,24 @@ final class WifiLink {
                 props = chosen.props;
             }
         }
-        boolean associated = caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI);
+        if (caps == null && active != null && cm != null) {
+            try {
+                NetworkCapabilities activeCaps = cm.getNetworkCapabilities(active);
+                if (activeCaps != null && activeCaps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+                    caps = activeCaps;
+                    props = cm.getLinkProperties(active);
+                }
+            } catch (SecurityException ignored) {
+            }
+        }
+        boolean associated = caps != null && (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                || caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET));
         if (associated) powered = true;
 
         int rssi = -52;
         int freq = 5180;
         int speed = 866;
-        byte security = SEC_UNKNOWN;
+        byte security = associated ? SEC_WPA2_PSK : SEC_UNKNOWN;
         byte[] ssidBytes = FALLBACK_SSID;
         byte[] bssidBytes = FALLBACK_BSSID;
 
